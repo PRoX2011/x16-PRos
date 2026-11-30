@@ -1642,10 +1642,13 @@ size_file:
 .filename_provided:
     call fs_get_file_size
     jc .failure
+    push dx
+    push bx
     mov si, .size_msg
     call print_string
-    mov ax, bx
-    call string_int_to_string
+    pop ax
+    pop dx
+    call string_int32_to_string
     mov si, ax
     call print_string_cyan
     mov si, .bytes_msg
