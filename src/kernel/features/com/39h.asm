@@ -11,8 +11,10 @@ com_39h:
     mov dx, KERNEL_DATA_SEG
     mov ds, dx
     mov es, dx
+    mov word [cs:.code], 0x0003
     call path_split
     jc .gone
+    mov word [cs:.code], 0x0005
     call dos_exact_dirname
     mov ax, si
     call fs_create_directory
@@ -32,7 +34,9 @@ com_39h:
     iret
 
 .fail:
-    mov ax, 0x0003
+    mov ax, [cs:.code]
     or word [bp+6], 1
     pop bp
     iret
+
+.code dw 0

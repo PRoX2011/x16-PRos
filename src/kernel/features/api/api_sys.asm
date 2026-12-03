@@ -41,6 +41,7 @@
 ;   0x25: Mouse drag-select (AL = 1 enable, 0 disable)
 ;   0x26: Set cursor shape (AL = 0 arrow, 1 resize)
 ;   0x34: Reparent a task (BL = task id, BH = new parent id; CF on a bad or free task id)
+;   0x35: Reload SYSTEM.CFG from the system drive root
 ; ==================================================================
 
 [BITS 16]
@@ -121,7 +122,14 @@ int23_handler:
     je .mouse_set_cursor
     cmp ah, 0x34
     je .task_reparent
+    cmp ah, 0x35
+    je .reload_sys_cfg
     stc
+    jmp .done
+
+.reload_sys_cfg:
+    call load_system_cfg
+    clc
     jmp .done
 
 .get_version:

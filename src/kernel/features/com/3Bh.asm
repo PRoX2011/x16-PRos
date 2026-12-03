@@ -44,7 +44,7 @@ com_3Bh:
     je .done
 
     mov di, cd_component
-    mov cx, 12
+    mov cx, 13
 .copy_component:
     mov al, [si]
     test al, al
@@ -53,6 +53,8 @@ com_3Bh:
     je .component_end
     cmp al, '/'
     je .component_end
+    cmp cx, 1
+    je .fail
     mov [di], al
     inc si
     inc di

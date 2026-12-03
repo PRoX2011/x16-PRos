@@ -477,8 +477,8 @@ INT 0x23 is where the "operating system" part of x16-PRos lives: a heap allocato
 the hooks for launching PLE programs and steering the cooperative scheduler, and a
 handful of mouse calls.
 
-The functions fall into three groups: memory (`0x00`–`0x05`), tasks and PLE
-(`0x10`–`0x1A` plus `0x34`), and mouse (`0x20`–`0x26`).
+The functions fall into four groups: memory (`0x00`-`0x05`), tasks and PLE
+(`0x10`-`0x1A` plus `0x34`), mouse (`0x20`-`0x26`), and system config (`0x35`).
 
 ### Function 0x00: Get Version
 
@@ -791,6 +791,15 @@ Only the parent field is touched; state, flags and arena are left alone.
     - `BH` = New parent task id (`0xFF` for none)
 - **Output**:
     - `CF` = 1 if `BL` is out of range or names a free slot
+
+### Function 0x35: Reload System Config
+
+Re-reads `SYSTEM.CFG` from the root directory of the system drive and applies the updated kernel settings in memory.
+
+- **Input**:
+    - `AH` = 0x35
+- **Output**:
+    - `CF` = 0 (always succeeds; falls back to defaults if `SYSTEM.CFG` is missing)
 
 ---
 

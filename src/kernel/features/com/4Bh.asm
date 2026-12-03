@@ -10,11 +10,23 @@ com_4Bh:
     push ax
     mov bp, sp
 
+    mov [cs:.caller_ss], ss
+    mov [cs:.caller_sp], bp
+
     test al, al
     jnz .unsupported
 
     mov [cs:com_exec_blk_seg], es
     mov [cs:com_exec_blk_off], bx
+.
+    cmp byte [cs:dos_stack_busy], 0
+    jne .stack_ready
+    cli
+    mov ss, [cs:com_ss_save]
+    mov sp, [cs:com_stack_save]
+    sub sp, 0x20
+    sti
+.stack_ready:
 
     call com_copy_path_from_caller
 
@@ -30,14 +42,21 @@ com_4Bh:
     mov ax, si
     call fs_get_file_size
     jc .fail
-    add ebx, 15
-    shr ebx, 4
-    add ebx, 0x10
-    cmp ebx, 0xFFFF
-    ja .no_mem
+    add bx, 15
+    adc dx, 0
+    cmp dx, 0x1000
+    jae .no_mem
+    mov cl, 4
+    shr bx, cl
+    mov ax, dx
+    mov cl, 12
+    shl ax, cl
+    or bx, ax
+    add bx, 0x10
+    jc .no_mem
     mov [.need], bx
 
-    mov bx, DOSMEM_ENV_PARAS
+    call com_exec_env_size
     call dosmem_alloc
     jc .no_mem
     mov [.env], ax
@@ -65,8 +84,10 @@ com_4Bh:
     mov [exe_parent_psp], ax
     push es
     mov es, ax
-    mov [es:0x2E], bp
-    mov [es:0x30], ss
+    mov ax, [cs:.caller_sp]
+    mov [es:0x2E], ax
+    mov ax, [cs:.caller_ss]
+    mov [es:0x30], ax
     pop es
 
     mov byte [exe_nested], 1
@@ -78,6 +99,7 @@ com_4Bh:
     mov word [es:0x30], 0
     pop es
     mov byte [exe_nested], 0
+    mov word [exe_src_env_seg], 0
     mov ax, [exe_psp_seg]
     call dosmem_free
     mov word [exe_psp_seg], EXE_PSP_SEG
@@ -99,14 +121,91 @@ com_4Bh:
     mov ax, 0x0001
 .error:
     call exec_restore_dir
+    cli
+    mov ss, [cs:.caller_ss]
+    mov sp, [cs:.caller_sp]
+    sti
+    mov bp, sp
     mov [cs:dos_last_error], ax
     mov [bp], ax
     or word [bp + 22], 1
     jmp dos_frame_iret
 
-.name    dw 0
-.need    dw 0
-.env     dw 0
+.name      dw 0
+.need      dw 0
+.env       dw 0
+.caller_ss dw 0
+.caller_sp dw 0
+
+; ==================================================================
+; COM_EXEC_ENV_SIZE - determine source environment segment and
+;                     paragraphs needed for the child's environment
+; IN : DS = KERNEL_DATA_SEG
+; OUT: [exe_src_env_seg] = source env segment (0 if none)
+;      [exe_src_env_len] = bytes to copy (including terminating double NUL)
+;      BX = paragraphs to allocate for the child's environment
+; ==================================================================
+com_exec_env_size:
+    push ax
+    push cx
+    push si
+    push es
+
+    mov word [exe_src_env_seg], 0
+    mov word [exe_src_env_len], 0
+
+    xor ax, ax
+    mov es, [cs:com_exec_blk_seg]
+    mov si, [cs:com_exec_blk_off]
+    mov ax, [es:si]
+    test ax, ax
+    jnz .have_src
+    mov es, [dos_current_psp]
+    mov ax, [es:0x2C]
+.have_src:
+    test ax, ax
+    jz .default_paras
+
+    mov [exe_src_env_seg], ax
+    mov es, ax
+    xor si, si
+    cmp byte [es:0], 0
+    jne .scan_env
+    mov cx, 2
+    jmp .got_len
+
+.scan_env:
+    mov cx, 4096
+.scan_loop:
+    mov al, [es:si]
+    inc si
+    test al, al
+    jnz .scan_next
+    cmp byte [es:si], 0
+    jne .scan_next
+    inc si
+    jmp .scan_done
+.scan_next:
+    loop .scan_loop
+.scan_done:
+    mov cx, si
+
+.got_len:
+    mov [exe_src_env_len], cx
+    mov bx, cx
+    add bx, 2 + 128 + 15
+    mov cl, 4
+    shr bx, cl
+    cmp bx, DOSMEM_ENV_PARAS
+    jae .done
+.default_paras:
+    mov bx, DOSMEM_ENV_PARAS
+.done:
+    pop es
+    pop si
+    pop cx
+    pop ax
+    ret
 
 ; ==================================================================
 ; DOS_FRAME_IRET - leave INT 21h through a DOS register frame
@@ -179,23 +278,6 @@ com_exec_tail:
 ;      CF = 1 if the drive or a directory along the way is unknown
 ; ==================================================================
 com_exec_path:
-    mov si, com_path_buffer
-
-    cmp byte [si + 1], ':'
-    jne .split
-    mov al, [si]
-    cmp al, 'a'
-    jb .have_letter
-    cmp al, 'z'
-    ja .have_letter
-    sub al, 32
-.have_letter:
-    cmp al, [current_drive_char]
-    je .split
-    call fs_change_drive_letter
-    jc .bad
-
-.split:
     call path_split
     jc .bad
     mov byte [cs:exec_dir_split], 1

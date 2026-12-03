@@ -114,10 +114,20 @@
 int2F_handler:
     cmp ax, 0x1000
     je .share
-    xor al, al
+    cmp ax, 0x0803
+    je .no_ddt
+    cmp ah, 0x17
+    je .no_winoldap
     iret
 .share:
     mov al, 0xFF
+    iret
+.no_ddt:
+    mov di, 0xFFFF
+    mov ds, di
+    iret
+.no_winoldap:
+    xor ax, ax
     iret
 
 ; ==================================================================
@@ -194,9 +204,65 @@ dos_terminate_own:
     iret
 
 int26_handler:
-    mov ax, 0x0300
-    stc
+    cmp byte [cs:dos_stack_busy], 0
+    jne .nested
+    call dos_stack_enter
+    call int26_write
+    cli
+    dec byte [cs:dos_stack_busy]
+    mov ss, [cs:dos_user_ss]
+    mov sp, [cs:dos_user_sp]
+    sti
     retf
+.nested:
+    call int26_write
+    retf
+
+int26_write:
+    push bx
+    push cx
+    push dx
+    push si
+    push ds
+    push es
+    cmp cx, 0xFFFF
+    jne .direct
+    mov si, [bx + 2]
+    mov dx, [bx]
+    mov cx, [bx + 4]
+    les bx, [bx + 6]
+    jmp .have_args
+.direct:
+    xor si, si
+    push ds
+    pop es
+.have_args:
+    push ax
+    mov ax, KERNEL_DATA_SEG
+    mov ds, ax
+    call save_current_dir
+    pop ax
+    add al, 'A'
+    call fs_change_drive_letter
+    jc .done
+    mov ax, dx
+    mov dx, si
+    call fs_sector_write_run
+.done:
+    pushf
+    call restore_current_dir
+    popf
+    mov ax, 0
+    jnc .written
+    mov ax, 0x080C
+.written:
+    pop es
+    pop ds
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    ret
 
 int25_handler:
     cmp byte [cs:dos_stack_busy], 0
@@ -217,15 +283,18 @@ int25_read:
     push bx
     push cx
     push dx
+    push si
     push ds
     push es
     cmp cx, 0xFFFF
     jne .direct
+    mov si, [bx + 2]
     mov dx, [bx]
     mov cx, [bx + 4]
     les bx, [bx + 6]
     jmp .have_args
 .direct:
+    xor si, si
     push ds
     pop es
 .have_args:
@@ -238,7 +307,7 @@ int25_read:
     call fs_change_drive_letter
     jc .done
     mov ax, dx
-    mov dh, 2
+    mov dx, si
     call fs_sector_run
 .done:
     pushf
@@ -250,6 +319,7 @@ int25_read:
 .read:
     pop es
     pop ds
+    pop si
     pop dx
     pop cx
     pop bx
@@ -449,8 +519,12 @@ int21_handles:
     je dos_by_handle
     cmp ah, 0x44
     jne int21_route
-    cmp al, 0x08
+    cmp al, 0x04
     jb dos_by_handle
+    cmp al, 0x06
+    je dos_by_handle
+    cmp al, 0x07
+    je dos_by_handle
     cmp al, 0x0A
     je dos_by_handle
 
@@ -507,6 +581,8 @@ int21_route:
     je com_1Bh
     cmp ah, 0x1C
     je com_1Ch
+    cmp ah, 0x1F
+    je com_1Fh
     cmp ah, 0x25
     je com_25h
     cmp ah, 0x26
@@ -519,16 +595,22 @@ int21_route:
     je com_2Ah
     cmp ah, 0x2C
     je com_2Ch
+    cmp ah, 0x2E
+    je com_2Eh
     cmp ah, 0x2F
     je com_2Fh
     cmp ah, 0x30
     je com_30h
+    cmp ah, 0x31
+    je com_31h
     cmp ah, 0x35
     je com_35h
     cmp ah, 0x32
     je com_32h
     cmp ah, 0x36
     je com_36h
+    cmp ah, 0x37
+    je com_37h
     cmp ah, 0x38
     je com_38h
     cmp ah, 0x39
@@ -611,6 +693,8 @@ int21_route:
     je com_67h
     cmp ah, 0x68
     je com_68h
+    cmp ah, 0x6C
+    je com_6Ch
     cmp ah, 0x2B
     je com_2Bh
     cmp ah, 0x2D
@@ -821,6 +905,27 @@ bcd_to_bin_time:
     pop ax
     ret
 
+com_1Fh:
+    xor dl, dl
+    jmp com_32h
+
+com_2Eh:
+    mov [cs:verify_flag], al
+    iret
+
+com_37h:
+    cmp al, 0x00
+    je .get_sw
+    cmp al, 0x01
+    je .set_sw
+    mov al, 0xFF
+    iret
+.get_sw:
+    mov dl, '/'
+.set_sw:
+    xor al, al
+    iret
+
 com_unsupported:
     push bp
     mov bp, sp
@@ -916,6 +1021,8 @@ com_unsupported:
 %include "src/kernel/features/com/45h.asm"
 %include "src/kernel/features/com/46h.asm"
 %include "src/kernel/features/com/59h.asm"
+%include "src/kernel/features/com/31h.asm"
+%include "src/kernel/features/com/6Ch.asm"
 %include "src/kernel/features/com/62h.asm"
 %include "src/kernel/features/com/68h.asm"
 

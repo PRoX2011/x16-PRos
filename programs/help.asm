@@ -205,11 +205,11 @@ help_menu_4 db 0xC9, 18 dup(0xCD), ' PRos help ', 18 dup(0xCD), 0xBB, 10, 13
 help_menu_5 db 0xC9, 18 dup(0xCD), ' PRos help ', 18 dup(0xCD), 0xBB, 10, 13
      db 0xBA, ' Other stuff                             [5/5] ', 0xBA, 10, 13
      db 0xBA, 47 dup(0xC4), 0xBA, 10, 13
-     db 0xBA, '  exit            - exit to boot loader        ', 0xBA, 10, 13
-     db 0xBA, '  BG  <filename>  - run .PLE in the background ', 0xBA, 10, 13
-     db 0xBA, '                                               ', 0xBA, 10, 13
-     db 0xBA, '                                               ', 0xBA, 10, 13
-     db 0xBA, '                                               ', 0xBA, 10, 13
+     db 0xBA, '  exit               - exit to boot loader     ', 0xBA, 10, 13
+     db 0xBA, '  BG     <filename>  - run .PLE in the         ', 0xBA, 10, 13
+     db 0xBA, '                       background              ', 0xBA, 10, 13
+     db 0xBA, '  DOSVER <version>   - change MS-DOS version   ', 0xBA, 10, 13
+     db 0xBA, '                       in comp. layer          ', 0xBA, 10, 13
      db 0xBA, '                                               ', 0xBA, 10, 13
      db 0xBA, '                                               ', 0xBA, 10, 13
      db 0xBA, '                                               ', 0xBA, 10, 13

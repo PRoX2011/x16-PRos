@@ -15,8 +15,8 @@ FLAG_NO_LOGO_DISPLAY=0
 FLAG_NO_SETUP=0
 FLAG_DTM=0  # DTM - Dev Tesing Mode
 
-MAX_KERNEL_LOADER_BYTES=57344   # 0xE000 - kernel image must end before disk_buffer
-KERNEL_SIZE_WARN_BYTES=55296    # 0xD800 - warn 2 KiB before the ceiling
+MAX_KERNEL_LOADER_BYTES=62464   # 0xF400 - kernel image must end before disk_buffer
+KERNEL_SIZE_WARN_BYTES=60416    # 0xEC00 - warn 2 KiB before the ceiling
 
 for arg in $@; do
     if [ $arg == "-quiet" ]; then FLAG_QUIET_MODE=1; continue; fi
@@ -110,12 +110,17 @@ print_splitline "Starting x16-PRos build..."
 
 echo -e "$NC"
 
-# Compile bootloader
+# Compile bootloaders
 if [ $FLAG_NO_BOOT_RECOMP == 0 ]; then
-    print_info "Compiling bootloader (boot.asm => bin/BOOT.BIN)..."
+    print_info "Compiling FAT12 bootloader (boot.asm => bin/BOOT.BIN)..."
     nasm -f bin src/bootloader/boot.asm -o bin/BOOT.BIN
-    check_error "Bootloader compilation failed"
-    print_ok "Bootloader compiled successfully"
+    check_error "FAT12 bootloader compilation failed"
+    print_ok "FAT12 bootloader compiled successfully"
+
+    print_info "Compiling FAT16 bootloader (boot_fat16.asm => bin/BOOT16.BIN)..."
+    nasm -f bin src/bootloader/boot_fat16.asm -o bin/BOOT16.BIN
+    check_error "FAT16 bootloader compilation failed"
+    print_ok "FAT16 bootloader compiled successfully"
 fi
 
 # Compile kernel
@@ -169,18 +174,16 @@ check_error "FLOPPY2.img formatting failed"
 # ==================================================================
 
 # ==================================================================
-# This section builds the HDD.IMG (10MiB).
+# This section builds the HDD.IMG (64 MiB).
 #
-# The geometry matters!!! FAT12 addresses at most 4084 clusters, so a
-# 10 MiB volume needs 8 sectors to a cluster.
 # Anything dropped into assets/hdd_img ends up on the disk.
 # ==================================================================
 print_splitline "Creating HDD image..."
-print_info "Creating 10 MiB HDD image..."
-dd if=/dev/zero of=disk_img/HDD.img bs=1M count=10 status=none
+print_info "Creating 64 MiB HDD image..."
+dd if=/dev/zero of=disk_img/HDD.img bs=1M count=64 status=none
 check_error "HDD.img creation failed"
 
-mkfs.fat -F 12 -s 8 -r 192 -a -n "x16-PROS" disk_img/HDD.img >/dev/null
+mkfs.fat -F 16 -n "x16-PROS" disk_img/HDD.img >/dev/null
 check_error "HDD.img formatting failed"
 print_ok "HDD image created successfully"
 

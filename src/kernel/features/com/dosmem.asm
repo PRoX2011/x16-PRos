@@ -7,7 +7,7 @@ DOSMEM_TOP       equ 0xA000
 DOSMEM_ENV_SEG   equ DOSMEM_BASE + 1
 DOSMEM_ENV_PARAS equ 0x0040
 
-DOSMEM_SLOTS     equ 24
+DOSMEM_SLOTS     equ 48
 DOSMEM_ENT       equ 7
 DM_START         equ 0
 DM_PARAS         equ 2

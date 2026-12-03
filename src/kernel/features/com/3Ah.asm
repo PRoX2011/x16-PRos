@@ -11,11 +11,19 @@ com_3Ah:
     mov dx, KERNEL_DATA_SEG
     mov ds, dx
     mov es, dx
+    mov word [cs:.code], 0x0003
     call path_split
     jc .gone
     call dos_exact_dirname
     mov ax, si
     call fs_remove_directory
+    jnc .gone
+    mov ax, si
+    call fs_file_exists
+    jc .gone_err
+    mov word [cs:.code], 0x0005
+.gone_err:
+    stc
 .gone:
     pushf
     call path_restore
@@ -32,7 +40,9 @@ com_3Ah:
     iret
 
 .fail:
-    mov ax, 0x0003
+    mov ax, [cs:.code]
     or word [bp+6], 1
     pop bp
     iret
+
+.code dw 0
