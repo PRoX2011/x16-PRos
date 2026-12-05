@@ -1,42 +1,30 @@
 ===========================================================================
-                                 Doom8088
+                            DOOM v1.9 (Shareware)
 ===========================================================================
 
-The Doom8088 is a port of Doom to Intel 8088 written 
-by Frenkel Smeijers (FrenkelS).
+Original MS-DOS DOOM Shareware (v1.9) by id Software.
 
-  Source code:  https://github.com/FrenkelS/Doom8088
-  License:      GNU GPL v2
-
-x16-PRos only ships the binary here; nothing in the game was changed.
-Grab the code from the link above.
-
----------------------------------------------------------------------------
-What is in this directory
----------------------------------------------------------------------------
-
-  D8088MYH.EXE   Doom8088, build v20260304
-  DOOM1.WAD      Doom 1 shareware data from id Software (episode 1 only)
+x16-PRos only ships the original files here; nothing in the game was changed.
 
 ---------------------------------------------------------------------------
 Running it
 ---------------------------------------------------------------------------
-  Just type "D8088MYH.EXE" in the terminal
 
-Sound effects come out of the PC speaker. There is no music, no saving and
-no multiplayer - that is the 8088 port, not x16-PRos bugs.
+  Just type "DOOM.EXE" in the terminal.
 
 ---------------------------------------------------------------------------
 Controls
 ---------------------------------------------------------------------------
 
-  Arrow keys ....... walk
+  Arrow keys ....... move / turn
   Ctrl ............. fire
-  Enter / Space .... use
-  Shift ............ sprint
+  Space ............ use / open doors
+  Shift ............ run
   Alt .............. strafe
-  [ and ] .......... change weapon
+  , and . .......... strafe left / right
+  1 - 7 ............ select weapon
   Tab .............. automap
+  F2 / F3 .......... save / load game
   Esc .............. menu
   F10 .............. quit
 
