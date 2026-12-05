@@ -1,5 +1,6 @@
 com_0Ch:
     mov [cs:.func], al
+    mov byte [cs:dos_kbd_pending], 0
 
 .flush_loop:
     mov ah, 0x01

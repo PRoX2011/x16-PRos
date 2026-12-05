@@ -439,6 +439,7 @@ api_dos_init:
     push ds
 
     mov byte [cs:dos_stack_busy], 0
+    mov byte [cs:dos_kbd_pending], 0
     call dosmem_init
     call dosfile_init
     call dosvars_init
@@ -933,6 +934,27 @@ com_unsupported:
     or word [bp+6], 1
     pop bp
     iret
+
+dos_kbd_pending db 0
+
+dos_kbd_read:
+    cmp byte [cs:dos_kbd_pending], 0
+    je .from_bios
+    mov al, [cs:dos_kbd_pending]
+    mov byte [cs:dos_kbd_pending], 0
+    ret
+.from_bios:
+    push cx
+    mov ch, ah
+    xor ah, ah
+    int 0x16
+    test al, al
+    jnz .done
+    mov [cs:dos_kbd_pending], ah
+.done:
+    mov ah, ch
+    pop cx
+    ret
 
 %include "src/kernel/features/com/00h.asm"
 %include "src/kernel/features/com/01h.asm"

@@ -42,28 +42,124 @@ exe_execute:
     ; Check file size before loading (if > 541KiB use XMS kernel swapping)
     call fs_get_file_size
     jc .load_failed
-    push dx
-    mov ax, bx
+
+    mov [xswap_stream + FSS_SIZE], bx
+    mov [xswap_stream + FSS_SIZE + 2], dx
+    mov word [xswap_stream + FSS_POS], 0
+    mov word [xswap_stream + FSS_POS + 2], 0
+    mov [xswap_stream + FSS_FIRST], cx
+    mov word [xswap_stream + FSS_CCLUS], 0
+    mov word [xswap_stream + FSS_CIDX], 0
+
+    mov [xswap_mz_lo], bx
+    mov [xswap_mz_hi], dx
+    mov word [xswap_hdr_lo], 0
+
+    mov si, xswap_stream
+    mov bx, 32
+    mov cx, xswap_mz_hdr
+    mov dx, ds
+    call fs_stream_read_desc
+    cmp ax, 28
+    jb .chk_fit
+
+    mov ax, [xswap_mz_hdr + MZ_SIGNATURE]
+    cmp ax, 0x5A4D
+    je .pre_mz_ok
+    cmp ax, 0x4D5A
+    jne .chk_fit
+.pre_mz_ok:
+    cmp word [xswap_mz_hdr + MZ_OVERLAY_NUM], 0
+    jne .chk_fit
+
+    mov ax, [xswap_mz_hdr + MZ_MIN_ALLOC]
+    sub ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
+    jbe .pre_no_extra
+    mov [xswap_hdr_lo], ax
+.pre_no_extra:
+
+    mov ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
+    mov bx, 16
+    mul bx
+    mov si, ax
+    mov di, dx
+
+    mov ax, [xswap_mz_hdr + MZ_PAGE_COUNT]
+    test ax, ax
+    jz .chk_fit
+    cmp ax, 0x0800
+    jae .chk_fit
+    mov bx, 512
+    mul bx
+    mov bx, [xswap_mz_hdr + MZ_LAST_PAGE_BYTES]
+    and bx, 0x01FF
+    jz .pre_whole
+    sub ax, 512
+    sbb dx, 0
+    add ax, bx
+    adc dx, 0
+.pre_whole:
+    cmp dx, di
+    jb .chk_fit
+    ja .pre_chk_hi
+    cmp ax, si
+    jbe .chk_fit
+.pre_chk_hi:
+    cmp dx, [xswap_mz_hi]
+    ja .chk_fit
+    jb .pre_use_mz
+    cmp ax, [xswap_mz_lo]
+    jae .chk_fit
+.pre_use_mz:
+    mov [xswap_mz_lo], ax
+    mov [xswap_mz_hi], dx
+
+.chk_fit:
+    mov ax, [xswap_mz_lo]
+    mov dx, [xswap_mz_hi]
     add ax, 15
     adc dx, 0
     cmp dx, 0x0010
-    jae .try_xms_pop
-    push cx
+    jae .try_xms
     mov cl, 4
     shr ax, cl
     mov cl, 12
     shl dx, cl
     or ax, dx
-    pop cx
+    add ax, [xswap_hdr_lo]
+    jc .try_xms
     mov si, [exe_mem_end]
     sub si, [exe_load_seg]
     cmp ax, si
-    ja .try_xms_pop
-    pop dx
+    ja .try_xms
+
+    mov ax, [xswap_mz_lo]
+    mov dx, [xswap_mz_hi]
+    add ax, 511
+    adc dx, 0
+    mov al, ah
+    mov ah, dl
+    shr ax, 1
+    mov bx, [exe_mem_end]
+    sub bx, [exe_load_seg]
+    jbe .load_failed
+    mov cl, 5
+    shr bx, cl
+    jz .load_failed
+    cmp ax, bx
+    jae .use_avail_secs
+    test ax, ax
+    jz .use_avail_secs
+    mov bx, ax
+.use_avail_secs:
+    mov [fs_huge_max_secs], bx
     mov ax, [exe_name_ptr]
-    jmp short .layout_ready
-.try_xms_pop:
-    pop dx
+    jmp short .do_load
+
+.try_xms:
+    mov bx, [xswap_stream + FSS_SIZE]
+    mov dx, [xswap_stream + FSS_SIZE + 2]
+    mov cx, [xswap_stream + FSS_FIRST]
     jmp exe_xms_execute
 .layout_ready:
     mov bx, [exe_mem_end]
@@ -74,6 +170,7 @@ exe_execute:
     jz .load_failed
     mov [fs_huge_max_secs], bx
 
+.do_load:
     xor cx, cx
     mov dx, [exe_load_seg]
     call fs_load_huge_file
@@ -90,12 +187,18 @@ exe_execute:
 .loaded:
     add ax, 15
     adc dx, 0
+    cmp dx, 0x0010
+    jb .file_paras_ok
+    mov ax, 0xFFFF
+    jmp short .store_paras
+.file_paras_ok:
     mov cl, 4
     shr ax, cl
     mov bx, dx
     mov cl, 12
     shl bx, cl
     or ax, bx
+.store_paras:
     mov [exe_total_paras], ax
 
     pop ax
