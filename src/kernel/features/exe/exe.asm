@@ -69,9 +69,6 @@ exe_execute:
     cmp ax, 0x4D5A
     jne .chk_fit
 .pre_mz_ok:
-    cmp word [xswap_mz_hdr + MZ_OVERLAY_NUM], 0
-    jne .chk_fit
-
     mov ax, [xswap_mz_hdr + MZ_MIN_ALLOC]
     sub ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
     jbe .pre_no_extra
@@ -232,10 +229,6 @@ exe_execute:
     jmp .com_ready
 
 .sig_ok:
-    mov ax, [es:MZ_OVERLAY_NUM]
-    test ax, ax
-    jnz .bad_sig
-
     mov ax, [es:MZ_PAGE_COUNT]
     test ax, ax
     jz .image_sized

@@ -81,9 +81,6 @@ exe_xms_execute:
     cmp ax, 0x4D5A
     jne .bad_sig
 .sig_ok:
-    cmp word [xswap_mz_hdr + MZ_OVERLAY_NUM], 0
-    jne .bad_sig
-
     mov ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
     mov bx, 16
     mul bx

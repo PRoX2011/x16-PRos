@@ -245,7 +245,7 @@ refresh_tasks:
 ; refresh_memory - snapshot free/total KiB and update header text
 ; ========================================================================
 refresh_memory:
-    pusha
+    pushad
     push es
 
     mov ah, 0x03
@@ -255,10 +255,12 @@ refresh_memory:
     mov cl, 6
     shl dx, cl
     or ax, dx
-    mov [.free], ax
+    movzx eax, ax
+    mov [.free], eax
 
     int 0x12
-    mov [.total], ax
+    movzx eax, ax
+    mov [.total], eax
 
     mov ax, 0x4300
     int 0x2F
@@ -277,12 +279,12 @@ refresh_memory:
     je .xms_pop
     cmp bl, 0x81
     je .xms_pop
-    add [.free], dx
+    add [.free], edx
     mov eax, ecx
     inc eax
     shr eax, 10
-    sub ax, 1024
-    add [.total], ax
+    sub eax, 1024
+    add [.total], eax
 .xms_pop:
     pop eax
     pop ecx
@@ -290,36 +292,36 @@ refresh_memory:
 .xms_done:
     pop es
 
-    mov ax, [.free]
-    mov cx, [.total]
-    cmp ax, cx
+    mov eax, [.free]
+    mov ecx, [.total]
+    cmp eax, ecx
     jbe .free_ok
-    mov ax, cx
+    mov eax, ecx
 .free_ok:
-    mov bx, cx
-    sub bx, ax
+    mov ebx, ecx
+    sub ebx, eax
 
-    cmp ax, [mem_free_kb]
+    cmp eax, [mem_free_kb]
     jne .changed
-    cmp cx, [mem_total_kb]
+    cmp ecx, [mem_total_kb]
     je .done
 .changed:
-    mov [mem_free_kb], ax
-    mov [mem_total_kb], cx
-    mov [mem_used_kb], bx
+    mov [mem_free_kb], eax
+    mov [mem_total_kb], ecx
+    mov [mem_used_kb], ebx
     call format_mem_str
     mov byte [tasks_dirty], 1
 .done:
-    popa
+    popad
     ret
-.free  dw 0
-.total dw 0
+.free  dd 0
+.total dd 0
 
 ; ========================================================================
 ; format_mem_str - format mem_used_kb / mem_total_kb into mem_str_buf
 ; ========================================================================
 format_mem_str:
-    pusha
+    pushad
     push es
     push ds
     pop es
@@ -328,18 +330,18 @@ format_mem_str:
     mov di, mem_str_buf
     mov si, str_mem_prefix
     call .copy_str
-    mov ax, [mem_used_kb]
+    mov eax, [mem_used_kb]
     call .fmt_num
     mov si, str_kib_sep
     call .copy_str
-    mov ax, [mem_total_kb]
+    mov eax, [mem_total_kb]
     call .fmt_num
     mov si, str_kib
     call .copy_str
     mov byte [di], 0
 
     pop es
-    popa
+    popad
     ret
 
 .copy_str:
@@ -352,26 +354,26 @@ format_mem_str:
     ret
 
 .fmt_num:
-    push bx
+    push ebx
     push cx
-    push dx
-    mov bx, 10
+    push edx
+    mov ebx, 10
     xor cx, cx
 .div_loop:
-    xor dx, dx
-    div bx
+    xor edx, edx
+    div ebx
     push dx
     inc cx
-    test ax, ax
+    test eax, eax
     jnz .div_loop
 .emit_loop:
     pop ax
     add al, '0'
     stosb
     loop .emit_loop
-    pop dx
+    pop edx
     pop cx
-    pop bx
+    pop ebx
     ret
 
 ; ========================================================================
@@ -396,15 +398,23 @@ draw_all:
     xor al, al
     call surf_print
 
+    mov eax, [mem_used_kb]
+    mov edx, [mem_total_kb]
+.scale_bar:
+    cmp edx, 0xFFFF
+    jbe .bar_scaled
+    shr eax, 1
+    shr edx, 1
+    jmp .scale_bar
+.bar_scaled:
+    mov bp, dx
     mov si, [surf_w]
     sub si, SIDE_MARGIN * 2
     mov cx, SIDE_MARGIN
     mov dx, 21
     mov di, 16
-    mov ax, [mem_used_kb]
-    mov bp, [mem_total_kb]
     mov bl, 2
-    cmp word [mem_free_kb], 64
+    cmp dword [mem_free_kb], 64
     jae .bar_col
     mov bl, 4
 .bar_col:
@@ -848,9 +858,9 @@ str_kib_sep    db 'KiB / ', 0
 str_kib        db 'KiB', 0
 gui_task_name  db 'GUI.PLE', 0
 id_buf         db 0, 0
-mem_free_kb    dw 0xFFFF
-mem_total_kb   dw 0
-mem_used_kb    dw 0
+mem_free_kb    dd 0xFFFFFFFF
+mem_total_kb   dd 0
+mem_used_kb    dd 0
 xms_entry      dd 0
 mem_str_buf    times 36 db 0
 
