@@ -123,6 +123,7 @@ init_api:
 init_configs:
     call load_system_cfg
     call load_timezone_cfg
+    call load_env_cfg
 
     mov si, config_init_msg
     call log_okay
@@ -535,6 +536,8 @@ load_system_cfg:
     ret
 
 parse_system_cfg_data:
+    mov word [.kv_handler], .apply_kv
+.parse:
     pusha
     push ds
     push es
@@ -628,7 +631,7 @@ parse_system_cfg_data:
     dec si
 
     mov di, .val_buf
-    mov cx, 39
+    mov cx, 63
 .read_val:
     lodsb
     test al, al
@@ -695,7 +698,7 @@ parse_system_cfg_data:
     mov byte [di], 0
     jmp .trim_back
 .trim_done:
-    call .apply_kv
+    call word [.kv_handler]
     pop ds
     jmp .next_line
 
@@ -827,8 +830,137 @@ parse_system_cfg_data:
 
 .str_true   db 'TRUE', 0
 .str_false  db 'FALSE', 0
+.kv_handler dw 0
 .key_buf    times 24 db 0
-.val_buf    times 40 db 0
+.val_buf    times 64 db 0
+
+; ========================================================================
+; LOAD_ENV_CFG - Load KEY=VALUE pairs from CONF.DIR/ENV.CFG into exe_env_strings
+; ========================================================================
+load_env_cfg:
+    pusha
+    push es
+
+    call save_current_dir
+    mov al, [sys_drive_char]
+    call fs_change_drive_letter
+    jc .restore
+    mov byte [current_directory], 0
+    mov word [current_dir_cluster], 0
+
+    mov ax, conf_dir_name
+    call fs_change_directory
+    jc .restore
+
+    mov ax, env_cfg_file
+    mov cx, CFG_SCRATCH_OFF
+    mov dx, CFG_SCRATCH_SEG
+    call fs_load_huge_file
+    pushf
+    push ax
+    call restore_current_dir
+    pop ax
+    popf
+    jc .missed
+
+    cmp ax, 4095
+    jbe .len_ok
+    mov ax, 4095
+.len_ok:
+    mov bx, CFG_SCRATCH_SEG
+    mov es, bx
+    mov di, CFG_SCRATCH_OFF
+    add di, ax
+    mov byte [es:di], 0
+
+    mov word [exe_env_strings_len], 0
+    mov byte [exe_env_from_cfg], 1
+    mov word [parse_system_cfg_data.kv_handler], .append_env_kv
+    call parse_system_cfg_data.parse
+
+    mov bx, [exe_env_strings_len]
+    mov byte [exe_env_strings + bx], 0
+    inc bx
+    cmp bx, 1
+    jne .store_len
+    mov byte [exe_env_strings + bx], 0
+    inc bx
+.store_len:
+    mov [exe_env_strings_len], bx
+    mov si, env_cfg_load_msg
+    call log_okay
+    jmp .done
+
+.restore:
+    call restore_current_dir
+.missed:
+    mov si, env_cfg_missed
+    call log_warn
+.done:
+    pop es
+    popa
+    ret
+
+.append_env_kv:
+    push ax
+    push bx
+    push cx
+    push si
+    push di
+    push es
+
+    cmp byte [parse_system_cfg_data.key_buf], 0
+    je .kv_skip
+    cmp byte [parse_system_cfg_data.val_buf], 0
+    je .kv_skip
+
+    mov ax, parse_system_cfg_data.key_buf
+    call string_string_length
+    mov bx, ax
+    mov ax, parse_system_cfg_data.val_buf
+    call string_string_length
+    add ax, bx
+    add ax, 2
+    mov cx, [exe_env_strings_len]
+    add ax, cx
+    cmp ax, EXE_ENV_MAX - 1
+    ja .kv_skip
+
+    push ds
+    pop es
+    mov di, exe_env_strings
+    add di, cx
+    cld
+
+    mov si, parse_system_cfg_data.key_buf
+    call .copy_str
+    mov al, '='
+    stosb
+    mov si, parse_system_cfg_data.val_buf
+    call .copy_str
+    xor al, al
+    stosb
+
+    sub di, exe_env_strings
+    mov [exe_env_strings_len], di
+
+.kv_skip:
+    pop es
+    pop di
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+.copy_str:
+    lodsb
+    test al, al
+    jz .cs_done
+    stosb
+    jmp .copy_str
+.cs_done:
+    ret
 
 ; ========================================================================
 ; PARSE_DOS_VERSION_STR - Validate and convert MS-DOS version string
@@ -1340,6 +1472,7 @@ setup_exec_load_msg      db 'Loading SETUP.BIN', 0
 user_cfg_load_msg        db 'Loading USER.CFG', 0
 password_cfg_load_msg    db 'Loading PASSWORD.CFG', 0
 prompt_cfg_load_msg      db 'Loading PROMPT.CFG', 0
+env_cfg_load_msg         db 'Loading ENV.CFG', 0
 password_check_msg       db 'Password protection enabled', 0
 password_correct_msg     db 'Password verified', 0
 sound_play_msg           db 'Playing startup sound', 0
@@ -1352,11 +1485,13 @@ setup_failed_msg         db 'Failed to load SETUP.BIN', 0
 user_cfg_missed          db 'USER.CFG not found', 0
 pass_cfg_missed          db 'PASSWORD.CFG not found', 0
 prompt_cfg_missed        db 'PROMPT.CFG not found', 0
+env_cfg_missed           db 'ENV.CFG not found', 0
 logo_missed              db 'LOGO.BMP not found', 0
 user_cfg_size            dw 0
 prompt_cfg_size          dw 0
 password_cfg_size        dw 0
 
 xms_cfg_file             db 'XMS.CFG', 0
+env_cfg_file             db 'ENV.CFG', 0
 xms_ple_file             db 'XMS.PLE', 0
 xms_load_arg             db 'LOAD', 0

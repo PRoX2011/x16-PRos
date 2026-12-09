@@ -94,6 +94,16 @@ XMS.CFG - XMS memory driver
 
   Change it with XMS.PLE ON or XMS.PLE OFF.
 
+ENV.CFG - Environment variables
+-------------------------------------------
+  KEY=VALUE pairs passed to MS-DOS programs (.COM, .EXE).
+  Lines starting with # are comments.
+
+  Example:
+    BLASTER=A220 I5 D1 H5 P330 T6
+
+  Edit the file directly with WRITER, ED or NOTEPAD.
+
 FIRST_B.CFG - First boot flag
 -------------------------------------------
   Contains a single digit:

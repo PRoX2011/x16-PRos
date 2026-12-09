@@ -729,8 +729,11 @@ exe_build_env:
 
 .default_env:
     mov si, exe_env_strings
-    mov cx, exe_env_strings_len
+    mov cx, [exe_env_strings_len]
     rep movsb
+
+    cmp byte [exe_env_from_cfg], 0
+    jne .env_copied
 
     push ds
     pop es
@@ -739,7 +742,7 @@ exe_build_env:
     mov ax, [dosmem_env_seg]
     mov es, ax
     xor di, di
-    mov cx, exe_env_strings_len
+    mov cx, [exe_env_strings_len]
 .stamp:
     cmp byte [es:di + 1], ':'
     jne .stamp_next
@@ -748,7 +751,8 @@ exe_build_env:
 .stamp_next:
     inc di
     loop .stamp
-    mov di, exe_env_strings_len
+.env_copied:
+    mov di, [exe_env_strings_len]
 
 .write_argv0:
     mov ax, 1
@@ -815,13 +819,18 @@ exe_env_full_name:
     pop ax
     ret
 
+EXE_ENV_MAX         equ 256
+
 exe_env_strings:
     db 'COMSPEC=A:\COMMAND.COM', 0
     db 'PATH=A:\', 0
     db 'TEMP=C:\', 0
     db 'TMP=C:\', 0
     db 0
-exe_env_strings_len equ $ - exe_env_strings
+exe_env_default_len equ $ - exe_env_strings
+    times EXE_ENV_MAX - exe_env_default_len db 0
+exe_env_strings_len dw exe_env_default_len
+exe_env_from_cfg    db 0
 
 exe_bad_sig_msg     db 'Not an EXE file (bad signature)', 10, 13, 0
 exe_load_failed_msg db 'EXE load failed', 10, 13, 0

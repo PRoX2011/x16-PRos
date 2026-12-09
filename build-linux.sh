@@ -328,6 +328,9 @@ print_ok "FONT.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/XMS.CFG ::/CONF.DIR/
 check_error "XMS.CFG copy failed"
 print_ok "XMS.CFG copied successfully"
+mcopy -i disk_img/x16pros.img src/kernel/configs/ENV.CFG ::/CONF.DIR/
+check_error "ENV.CFG copy failed"
+print_ok "ENV.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/gui/IC_ROUND.CFG ::/CONF.DIR/GUI.DIR/
 check_error "IC_ROUND.CFG copy failed"
 print_ok "IC_ROUND.CFG copied successfully"
