@@ -13,12 +13,16 @@ com_4Bh:
     mov [cs:.caller_ss], ss
     mov [cs:.caller_sp], bp
 
-    test al, al
-    jnz .unsupported
+    mov [cs:.subfn], al
+    cmp al, 0x00
+    je .subfn_ok
+    cmp al, 0x03
+    jne .unsupported
+.subfn_ok:
 
     mov [cs:com_exec_blk_seg], es
     mov [cs:com_exec_blk_off], bx
-.
+
     cmp byte [cs:dos_stack_busy], 0
     jne .stack_ready
     cli
@@ -33,6 +37,9 @@ com_4Bh:
     mov ax, KERNEL_DATA_SEG
     mov ds, ax
     mov es, ax
+
+    cmp byte [cs:.subfn], 0x03
+    je .load_overlay
 
     call com_exec_tail
     call com_exec_path
@@ -107,7 +114,184 @@ com_4Bh:
     mov word [dosmem_env_seg], DOSMEM_ENV_SEG
     mov ax, [.env]
     call dosmem_free
+    jmp .fail
 
+.load_overlay:
+    push es
+    mov es, [cs:com_exec_blk_seg]
+    mov bx, [cs:com_exec_blk_off]
+    mov ax, [es:bx]
+    mov [.ovl_load], ax
+    mov ax, [es:bx + 2]
+    mov [.ovl_reloc], ax
+    pop es
+
+    call com_exec_path
+    jc .fail
+    mov ax, si
+    call fs_get_file_size
+    jc .fail
+
+    mov [xswap_stream + FSS_SIZE], bx
+    mov [xswap_stream + FSS_SIZE + 2], dx
+    mov word [xswap_stream + FSS_POS], 0
+    mov word [xswap_stream + FSS_POS + 2], 0
+    mov [xswap_stream + FSS_FIRST], cx
+    mov word [xswap_stream + FSS_CCLUS], 0
+    mov word [xswap_stream + FSS_CIDX], 0
+
+    mov si, xswap_stream
+    mov bx, 32
+    mov cx, xswap_mz_hdr
+    mov dx, ds
+    call fs_stream_read_desc
+    cmp ax, 28
+    jb .ovl_raw
+
+    mov ax, [xswap_mz_hdr + MZ_SIGNATURE]
+    cmp ax, 0x5A4D
+    je .ovl_mz
+    cmp ax, 0x4D5A
+    jne .ovl_raw
+
+.ovl_mz:
+    mov ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
+    mov bx, 16
+    mul bx
+    mov [xswap_hdr_lo], ax
+    mov [xswap_hdr_hi], dx
+
+    mov ax, [xswap_stream + FSS_SIZE]
+    mov dx, [xswap_stream + FSS_SIZE + 2]
+    mov [xswap_mz_lo], ax
+    mov [xswap_mz_hi], dx
+
+    mov ax, [xswap_mz_hdr + MZ_PAGE_COUNT]
+    test ax, ax
+    jz .ovl_mz_sized
+    cmp ax, 0x0800
+    jae .ovl_mz_sized
+    mov bx, 512
+    mul bx
+    mov bx, [xswap_mz_hdr + MZ_LAST_PAGE_BYTES]
+    and bx, 0x01FF
+    jz .ovl_whole
+    sub ax, 512
+    sbb dx, 0
+    add ax, bx
+    adc dx, 0
+.ovl_whole:
+    cmp dx, [xswap_hdr_hi]
+    jb .ovl_mz_sized
+    ja .ovl_chk_hi
+    cmp ax, [xswap_hdr_lo]
+    jbe .ovl_mz_sized
+.ovl_chk_hi:
+    cmp dx, [xswap_mz_hi]
+    ja .ovl_mz_sized
+    jb .ovl_use_mz
+    cmp ax, [xswap_mz_lo]
+    jae .ovl_mz_sized
+.ovl_use_mz:
+    mov [xswap_mz_lo], ax
+    mov [xswap_mz_hi], dx
+
+.ovl_mz_sized:
+    mov ax, [xswap_mz_lo]
+    mov dx, [xswap_mz_hi]
+    sub ax, [xswap_hdr_lo]
+    sbb dx, [xswap_hdr_hi]
+    jb .bad_fmt
+    mov [xswap_img_lo], ax
+    mov [xswap_img_hi], dx
+    or ax, dx
+    jz .bad_fmt
+
+    mov ax, [xswap_hdr_lo]
+    mov dx, [xswap_hdr_hi]
+    call xswap_stream_seek
+    mov ax, [xswap_img_lo]
+    mov dx, [xswap_img_hi]
+    mov bx, [.ovl_load]
+    call xswap_stream_read_far
+    jc .fail
+
+    mov ax, [xswap_mz_hdr + MZ_RELOC_COUNT]
+    test ax, ax
+    jz .ovl_ok
+    mov [xswap_rel_left], ax
+    mov ax, [xswap_mz_hdr + MZ_RELOC_TABLE_OFF]
+    xor dx, dx
+    call xswap_stream_seek
+
+.ovl_rel_batch:
+    mov cx, [xswap_rel_left]
+    test cx, cx
+    jz .ovl_ok
+    cmp cx, XSWAP_REL_CHUNK
+    jbe .ovl_rel_sized
+    mov cx, XSWAP_REL_CHUNK
+.ovl_rel_sized:
+    mov [xswap_rel_cnt], cx
+    mov bx, cx
+    shl bx, 1
+    shl bx, 1
+    push bx
+    mov si, xswap_stream
+    mov cx, xswap_relbuf
+    mov dx, ds
+    call fs_stream_read_desc
+    pop bx
+    cmp ax, bx
+    jne .fail
+
+    mov si, xswap_relbuf
+    mov di, [xswap_rel_cnt]
+.ovl_rel_ent:
+    mov bx, [si]
+    mov dx, [si + 2]
+    add si, 4
+    mov ax, bx
+    mov cl, 4
+    shr ax, cl
+    add ax, dx
+    add ax, [.ovl_load]
+    and bx, 0x000F
+    mov es, ax
+    mov dx, [.ovl_reloc]
+    add [es:bx], dx
+    dec di
+    jnz .ovl_rel_ent
+
+    mov ax, [xswap_rel_cnt]
+    sub [xswap_rel_left], ax
+    jmp .ovl_rel_batch
+
+.ovl_raw:
+    xor ax, ax
+    xor dx, dx
+    call xswap_stream_seek
+    mov ax, [xswap_stream + FSS_SIZE]
+    mov dx, [xswap_stream + FSS_SIZE + 2]
+    mov bx, [.ovl_load]
+    call xswap_stream_read_far
+    jc .fail
+
+.ovl_ok:
+    mov ax, ds
+    mov es, ax
+    call exec_restore_dir
+    cli
+    mov ss, [cs:.caller_ss]
+    mov sp, [cs:.caller_sp]
+    sti
+    mov bp, sp
+    and word [bp + 22], 0xFFFE
+    jmp dos_frame_iret
+
+.bad_fmt:
+    mov ax, 0x000B
+    jmp .error
 .fail:
     mov ax, 0x0002
     jmp .error
@@ -136,6 +320,9 @@ com_4Bh:
 .env       dw 0
 .caller_ss dw 0
 .caller_sp dw 0
+.ovl_load  dw 0
+.ovl_reloc dw 0
+.subfn     db 0
 
 ; ==================================================================
 ; COM_EXEC_ENV_SIZE - determine source environment segment and

@@ -929,7 +929,6 @@ dosfile_open:
     mov [si + DF_FLAGS], al
     mov byte [si + DF_REFS], 1
 
-    call dosfile_materialise
     call dosvars_sync_sft
     call path_restore
 
@@ -1145,7 +1144,7 @@ dosfile_swap_dir:
 ;                 so it outlives the process that opened the file.
 ; ==================================================================
 dosfile_alloc:
-    call dosmem_alloc
+    call dosmem_alloc_top
     jc .done
     push bx
     mov bx, 0x0008
