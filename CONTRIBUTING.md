@@ -6,6 +6,12 @@ Thank you for your interest in contributing to x16-PRos! This document provides 
 
 ---
 
+## Main rule
+
+> [!IMPORTANT]
+> Code **MUST NOT** be written entirely by an LLM. **vibecoding IS NOT welcome** in this project.
+> Moderate AI use is acceptable, as long as **more than 50% of the code is written by a human** and any AI-assisted code has been carefully reviewed and tested.
+
 ## Coding Standards
 
 All code must be written in **NASM assembly language** and follow these conventions:
