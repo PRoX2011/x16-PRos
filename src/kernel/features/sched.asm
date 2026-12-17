@@ -614,14 +614,15 @@ sched_task_kill:
     shl bx, 4
     cmp byte [sched_tasks + bx + TASK_STATE], TASK_S_FREE
     je .kbad_pop
+    mov al, [sched_tasks + bx + TASK_PARENT]
+    mov [.parent_tmp], al
     mov ax, [sched_tasks + bx + TASK_BASE_SEG]
     cmp ax, 0xFFFF
     je .kbad_pop
-    mov al, [sched_tasks + bx + TASK_PARENT]
-    mov [.parent_tmp], al
     push bx
     call mem_free
     pop bx
+    jc .kbad_pop
     mov byte [sched_tasks + bx + TASK_STATE], TASK_S_FREE
     mov word [sched_tasks + bx + TASK_BASE_SEG], 0
     mov byte [sched_tasks + bx + TASK_FLAGS], 0
