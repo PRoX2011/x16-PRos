@@ -2716,6 +2716,9 @@ sys_drive_char       db 'A'
 current_dir_cluster  dw 0
 saved_dir_cluster    dw 0
 
+KERNEL_DATA_SIZE equ ($ - $$)
+
+section .text
 KERNEL_TEXT_SIZE equ ($ - $$)
 
 section .bss
@@ -2739,7 +2742,7 @@ temp_saved_cluster resw 1
 first_boot_buf     resb 8
 
 kernel_end:
-KERNEL_TOTAL_END equ ((KERNEL_TEXT_SIZE + 3) & ~3) + ($ - $$)
+KERNEL_TOTAL_END equ ((((KERNEL_TEXT_SIZE + 3) & ~3) + KERNEL_DATA_SIZE + 3) & ~3) + ($ - $$)
 %if KERNEL_TOTAL_END > DISK_BUFFER_OFF
 %error "kernel_end exceeds DISK_BUFFER_OFF"
 %endif
