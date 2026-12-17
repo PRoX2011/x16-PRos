@@ -6,8 +6,8 @@ The x16-PRos operating system provides a set of interrupt-driven APIs for develo
 APIs are organized into three categories, each accessible via a specific interrupt:
 
 - **INT 0x21**: Output API for screen output and video mode initialization.
-- **INT 0x22**: File System API for managing files on a FAT12 file system.
-- **INT 0x23**: System API for memory allocation, PLE launch, cooperative multitasking, and mouse control.
+- **INT 0x22**: File System API for managing files on FAT12 and FAT16 file systems.
+- **INT 0x23**: System API for memory allocation, PLE launch, cooperative multitasking, mouse control, and system config.
 
 Each interrupt handler uses the `AH` register to specify the function code, with other registers used for input and
 output parameters as described below. Unless specified, all functions preserve registers not used for output and set the
@@ -123,6 +123,19 @@ mode (640x480, 16 colors).
     - The color is determined by the value set by function 0x07 (stored in `current_color`).
     - Handles newline characters (`0x0A`) by outputting carriage return (`0x0D`) followed by line feed (`0x0A`).
 
+### Function 0x09: Font control
+
+- **Description**: Switches the active 8x16 font.
+- **Input**:
+    - `AH` = 0x09
+    - `AL` = Subfunction:
+        - `0x00` - Restore BIOS ROM font
+        - `0x01` - Load the default built-in font
+        - `0x02` - Load font from a file (`DS:SI` = pointer to null-terminated filename)
+- **Output**: None
+- **Preserves**: All registers
+- **Error Handling**: No errors reported
+
 ### Function 0x0A: Get System Time
 
 - **Description**: Returns the current system time with timezone offset applied.
@@ -187,7 +200,7 @@ The following table lists the valid color codes for VGA mode 0x12 (16 colors):
 
 ## INT 0x22 - File System API
 
-The File System API provides functions for managing files on a FAT12 file system, typically on a 1.44 MB floppy disk. It
+The File System API provides functions for managing files on FAT12 and FAT16 file systems (floppies and hard disks up to 2 GiB). It
 uses interrupt `0x22` and handles file operations such as listing, loading, writing, and deleting files. The API assumes
 filenames are in 8.3 format (e.g., `FILENAME.EXT`) and converts them to uppercase internally.
 
@@ -787,7 +800,7 @@ Only the parent field is touched; state, flags and arena are left alone.
 
 - **Input**:
     - `AH` = 0x34
-    - `BL` = Task id to reparent (0..3)
+    - `BL` = Task id to reparent (0..7)
     - `BH` = New parent task id (`0xFF` for none)
 - **Output**:
     - `CF` = 1 if `BL` is out of range or names a free slot
@@ -808,4 +821,4 @@ Re-reads `SYSTEM.CFG` from the root directory of the system drive and applies th
 The x16-PRos operating system and its API are licensed under the MIT License. See the LICENSE.TXT for details.
 
 **Author**: PRoX (https://github.com/PRoX2011)
-**Version**: 0.4, 0.5, 0.6, 0.7, 0.8, 0.9
+**Version**: 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2

@@ -8,11 +8,13 @@ anywhere by typing their name.
 SYSTEM
 -------------------------------------------
   SETUP.BIN
-    First-boot wizard. Sets up your username, password
-    and theme. Run it again any time to reconfigure.
+    First-boot wizard. Installs the OS (FAT12 or FAT16)
+    and sets up your username, password and theme.
+    Run it again any time to reconfigure.
 
   SETTINGS.BIN
-    Change system settings like the timezone.
+    Change system settings: username, timezone, boot
+    options, MS-DOS version and more.
 
   AUTOEXEC.BIN
     Runs automatically after you log in.
@@ -148,6 +150,9 @@ GAMES
   BRAINF.BIN
     Brainfuck language interpreter.
 
+  PRASM.BIN
+    Native two-pass x86 assembler (see PRASM.TXT).
+
   CREDITS.BIN
     Project contributors and thanks.
 
@@ -169,7 +174,19 @@ directory:
 
   HELLO.PLE     "Hello, world" PLE demo
   CLOCK.PLE     Background clock
-  XMS.PLE       XMS extended memory driver: XMS.PLE ON / XMS.PLE OFF
+  GUI.PLE       Graphical desktop with taskbar and windows
+  XMS.PLE       XMS 3.0 extended memory driver: XMS ON / XMS OFF
+
+GUI PROGRAMS (PLE/GUI/)
+-------------------------------------------
+  NOTEPAD.PLE   Simple text editor
+  TASKMAN.PLE   Task manager with memory bar, pause and kill
+  INFO.PLE      System information window
+  CALC.PLE      Calculator
+  CLOCK.PLE     Digital clock
+  EYES.PLE      Eyes following the mouse cursor
+  SETTINGS.PLE  GUI settings (icons, patterns and .PCX wallpapers)
+  HELLO.PLE     Windowed "Hello, world" example
 
   To see running tasks: PS
   To stop a task:       KILL <id>

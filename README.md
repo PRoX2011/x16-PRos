@@ -5,7 +5,7 @@
 <h1>x16-PRos Operating System</h1>
 
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE.TXT)
-[![Version](https://img.shields.io/badge/version-1.1-blue?style=for-the-badge)](docs/changes/v1.1.txt)
+[![Version](https://img.shields.io/badge/version-1.2-blue?style=for-the-badge)](docs/changes/v1.2.txt)
 
 [![GitHub stars](https://img.shields.io/github/stars/PRoX2011/x16-PRos?style=flat-square)](https://github.com/PRoX2011/x16-PRos/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/PRoX2011/x16-PRos?style=flat-square)](https://github.com/PRoX2011/x16-PRos/commits)
@@ -25,7 +25,7 @@
 
 ## Overview
 
-**x16-PRos** is a lightweight real-mode multitasking operating system designed for the x86 architecture and written entirely in NASM. It features CLI, TUI and GUI interfaces, supports the FAT12 file system, and includes a large standard software suite.
+**x16-PRos** is a lightweight real-mode multitasking operating system designed for the x86 architecture and written entirely in NASM. It features CLI, TUI and GUI interfaces, supports FAT12 and FAT16 file systems, and includes a large standard software suite.
 
 Also it`s a platform for low-level programming enthusiasts to explore development for x86 operating systems.
 
@@ -50,13 +50,13 @@ Also it`s a platform for low-level programming enthusiasts to explore developmen
 
 ## Key Features
 
-- **MS-DOS Compatibility**: Native support for running standard MS-DOS `.COM` and `.EXE` executables - Windows 3.11, DOOM and Turbo C 2.0 runs on x16-PRos
+- **MS-DOS Compatibility**: Native support for running standard MS-DOS `.COM` and `.EXE` executables (with own XMS implementation and configurable MS-DOS version) - Windows 3.11, QUAKE, DOOM, GTA and Turbo C 2.0 run on x16-PRos
 - **Multitasking**: Cooperative multitasking support for `.PLE` programs
 - **GUI**: Customizable graphical user interface for windowed `.PLE` programs
 - **Native assembler**: Intel syntax assembler with which you can create programs directly in the operating system  
 - **User Authentication**: Login system with configurable user account using XOR-encrypted password
 - **Customization**: 10+ color themes and fully customizable THEME.CFG, command prompt, username, timezone, and font settings
-- **Over 40 bundled programs**: Games, file utilities, players, BMP viewer with upscale, paint program, and more
+- **Over 45 bundled programs**: Games, file utilities, players, BMP viewer with upscale, paint program, and more
 - **First-Boot Setup**: A setup wizard that installs the OS on your PC and helps you to customize everything for yourself 
 - **Auto-Execution**: AUTOEXEC.BIN support
 - **Mouse Driver**: Mouse support for `.BIN` and `.PLE` programs and MS-DOS compatibility layer
@@ -98,7 +98,7 @@ chmod +x build-linux.sh
 ```
 
 The build writes `disk_img/x16pros.img` (bootable 1.44 MB image), `disk_img/HDD.img`
-(10 MB hard disk image) and the separate binaries in `bin/`.
+(64 MB hard disk image) and the separate binaries in `bin/`.
 
 > [!NOTE]
 > FOR ADVANSED USERS

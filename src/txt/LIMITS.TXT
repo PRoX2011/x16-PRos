@@ -9,8 +9,8 @@ FILE SYSTEM
 -------------------------------------------
   File name length:        8 characters max
   File extension:          3 characters max
-  Root directory:          Up to 224 files
-  Total disk size:         Up to 32 MB (FAT12 limit)
+  Root directory:          Up to 224 files (FAT12) / 512 (FAT16)
+  Total disk size:         Up to 32 MB (FAT12) / 2 GB (FAT16)
   Characters not allowed
   in file names:           \ / : * ? " < > | and space
   Unicode:                 Not supported (ASCII only)

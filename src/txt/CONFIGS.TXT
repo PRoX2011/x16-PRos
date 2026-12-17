@@ -2,8 +2,9 @@
                      CONFIGURATION FILES REFERENCE
 ===========================================================================
 
-All config files live in the CONF/ directory and have the .CFG
-extension. The system reads them at startup.
+All config files live in the CONF/ directory (except SYSTEM.CFG,
+which is in the root directory) and have the .CFG extension.
+The system reads them at startup.
 
 You can edit most of them with WRITER or with the WRITE
 command. Some have dedicated programs for changing them
@@ -23,6 +24,10 @@ SYSTEM.CFG - Boot settings
 
   START_SOUND=TRUE or FALSE
     Play a short melody when the system starts.
+
+  DOS_VERSION=3.30, 5.00, 6.00 or 6.22
+    MS-DOS version reported to .COM and .EXE programs.
+    Can also be changed with DOSVER or SETTINGS.BIN.
 
 USER.CFG - Your username
 -------------------------------------------
@@ -45,9 +50,9 @@ PROMPT.CFG - Command prompt style
   Max length: 63 characters.
 
   Special variables:
-    $user   Your username (from USER.CFG)
-    %XX     Any ASCII character in hex
-            Example: %3E is the ">" symbol
+    $username  Your username (from USER.CFG)
+    %XX        Any ASCII character in hex
+               Example: %3E is the ">" symbol
 
 THEME.CFG - Terminal colors
 -------------------------------------------
@@ -103,6 +108,16 @@ ENV.CFG - Environment variables
     BLASTER=A220 I5 D1 H5 P330 T6
 
   Edit the file directly with WRITER, ED or NOTEPAD.
+
+CONF/GUI/ - GUI settings
+-------------------------------------------
+  IC_ROUND.CFG   Icon corner rounding (0..16)
+  NAME_GAP.CFG   Gap between desktop icon and label (0..24)
+  WALL/VARIANT.CFG   0 = pattern, 1 = .PCX image wallpaper
+  WALL/PATERN.CFG    Selected wallpaper pattern
+  WALL/IMAGE.CFG     .PCX file from PLE/GUI/IMAGES/
+
+  Change them with SETTINGS.PLE or the sparkle menu in GUI.
 
 FIRST_B.CFG - First boot flag
 -------------------------------------------
