@@ -42,6 +42,7 @@ WM_BLOCK_SIZE   equ (WM_OFF_REQUESTS + WM_TASK_MAX * WM_REQ_SIZE)
 WM_F_WINDOWED   equ 0x01
 WM_F_CLOSE      equ 0x02
 WM_F_DIRTY      equ 0x04
+WM_F_MINIMIZED  equ 0x08
 
 WM_W_KEYS       equ 0x01
 WM_W_SIZE       equ 0x02

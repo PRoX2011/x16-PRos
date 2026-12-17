@@ -30,17 +30,17 @@ PLE_LOGO          "logo/gui.raw"
 %define ICON_COLS   6
 %define MAX_ICONS   16
 %define MAX_TASKS   8
-%define LOGO_LOAD_OFF   0x6000
+%define LOGO_LOAD_OFF   0x6800
 %define LOGO_HDR_BYTES  (0x40 + 4096)
-%define LOGO_CACHE_OFF  0x8000
+%define LOGO_CACHE_OFF  0x8800
 %define LOGO_PX         32
-%define POPUP_BUF_OFF   0xC000
+%define POPUP_BUF_OFF   0xC800
 %define POPUP_MAX_BPR   16
 %define POPUP_MAX_ROWS  (MAX_FONTS * 16)
 
 %define SURF_TEXT
 %define SURF_PICK
-%define surf_pick_list  0x6000
+%define surf_pick_list  LOGO_LOAD_OFF
 
 %define DESKTOP_H       (480 - MENUBAR_H)
 %define WP_VRAM_OFF     0x9600
@@ -124,6 +124,7 @@ start:
     cmp bx, MAX_WIN
     jae .clrdone
     mov byte [w_open + bx], 0
+    mov byte [w_min + bx], 0
     inc bx
     jmp .clrw
 .clrdone:
@@ -165,6 +166,8 @@ start:
     jc .after_edge
     call menu_handle_press
     jc .after_edge
+    call tray_handle_press
+    jc .after_edge
     call win_at
     call kbd_focus_hit
     cmp byte [hit_kind], 0
@@ -177,6 +180,8 @@ start:
     je .press_max
     cmp byte [hit_kind], 5
     je .press_resize
+    cmp byte [hit_kind], 6
+    je .press_min
     jmp .after_edge
 
 .press_icons:
@@ -279,6 +284,10 @@ start:
 .press_max:
     mov al, [hit_slot]
     call toggle_maximize
+    jmp .after_edge
+.press_min:
+    mov al, [hit_slot]
+    call minimize_window
     jmp .after_edge
 .released:
     cmp byte [closing], 0

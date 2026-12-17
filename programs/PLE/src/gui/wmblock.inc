@@ -117,6 +117,26 @@ wm_set_window:
     ret
 
 ; ========================================================================
+; WM_SET_MINIMIZED - mark a hosted task minimized
+; IN : BL = task id
+; OUT : nothing (all registers preserved)
+; ========================================================================
+wm_set_minimized:
+    pusha
+    push es
+    mov ax, [wm_seg]
+    test ax, ax
+    jz .done
+    mov es, ax
+    call wm_entry
+    mov bx, ax
+    mov byte [es:bx + WM_E_FLAGS], WM_F_WINDOWED | WM_F_MINIMIZED
+.done:
+    pop es
+    popa
+    ret
+
+; ========================================================================
 ; WM_SET_CLIPS - hand a task the rectangles covering its window
 ; IN : BL = task id, CX = rectangle count, DS:SI = {x, y, w, h} array
 ; OUT : nothing (all registers preserved)
@@ -337,6 +357,8 @@ kbd_route:
     jae .gui
     cmp byte [w_open + bx], 0
     je .gui
+    cmp byte [w_min + bx], 0
+    jne .gui
     mov ax, [wm_seg]
     test ax, ax
     jz .gui

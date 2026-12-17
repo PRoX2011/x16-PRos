@@ -49,12 +49,19 @@ w_y             times MAX_WIN dw 0
 w_w             times MAX_WIN dw 0
 w_h             times MAX_WIN dw 0
 w_max           times MAX_WIN db 0
+w_min           times MAX_WIN db 0
 w_rx            times MAX_WIN dw 0
 w_ry            times MAX_WIN dw 0
 w_rw            times MAX_WIN dw 0
 w_rh            times MAX_WIN dw 0
 wtile_x         dw 30, 260, 30, 260, 145
 wtile_y         dw 30, 30, 240, 240, 135
+
+tray_n          db 0
+tray_show_title db 1
+tray_slot       times MAX_WIN db 0
+tray_x          times MAX_WIN dw 0
+tray_w          times MAX_WIN dw 0
 
 clip_n          db 0
 clip_rects      times MAX_CLIP * 4 dw 0

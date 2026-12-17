@@ -7,6 +7,7 @@
 %define WIN_CLOSE_W  10
 %define WIN_BTN_GAP  4
 %define WIN_MAX_OFF  (WIN_CLOSE_X + WIN_CLOSE_W + WIN_BTN_GAP + WIN_CLOSE_W)
+%define WIN_MIN_OFF  (WIN_MAX_OFF + WIN_BTN_GAP + WIN_CLOSE_W)
 %define WIN_GRIP     12    ; bottom-right resize grip zone (px)
 
 win_x    dw 0
@@ -73,6 +74,7 @@ win_draw_frame:
     call gfx_fill_rect
     call win_draw_stripes
     call win_draw_title
+    call win_draw_minbox
     call win_draw_maxbox
     call win_draw_closebox
     mov al, 0
@@ -147,6 +149,44 @@ win_draw_closebox:
     mov di, WIN_CLOSE_W
     mov al, 0
     call gfx_rect
+    popa
+    ret
+
+; ========================================================================
+; win_draw_minbox - draw the minimize-to-tray box
+; IN:  current window context
+; OUT: nothing (all registers preserved)
+; ========================================================================
+win_draw_minbox:
+    pusha
+    mov cx, [win_x]
+    add cx, [win_w]
+    sub cx, WIN_MIN_OFF
+    mov dx, [win_y]
+    add dx, WIN_CLOSE_Y
+    mov si, WIN_CLOSE_W
+    mov di, WIN_CLOSE_W
+    mov al, 15
+    call gfx_fill_rect
+    mov cx, [win_x]
+    add cx, [win_w]
+    sub cx, WIN_MIN_OFF
+    mov dx, [win_y]
+    add dx, WIN_CLOSE_Y
+    mov si, WIN_CLOSE_W
+    mov di, WIN_CLOSE_W
+    mov al, 0
+    call gfx_rect
+    mov cx, [win_x]
+    add cx, [win_w]
+    sub cx, WIN_MIN_OFF
+    add cx, 2
+    mov dx, [win_y]
+    add dx, WIN_CLOSE_Y + 6
+    mov si, 6
+    mov di, 2
+    mov al, 0
+    call gfx_fill_rect
     popa
     ret
 
@@ -577,6 +617,39 @@ win_hit_max:
     mov cx, [win_x]
     add cx, [win_w]
     sub cx, WIN_MAX_OFF
+    cmp ax, cx
+    jl .no
+    add cx, WIN_CLOSE_W
+    dec cx
+    cmp ax, cx
+    jg .no
+    mov cx, [win_y]
+    add cx, WIN_CLOSE_Y
+    cmp bx, cx
+    jl .no
+    add cx, WIN_CLOSE_W
+    dec cx
+    cmp bx, cx
+    jg .no
+    pop cx
+    stc
+    ret
+.no:
+    pop cx
+    clc
+    ret
+
+; ========================================================================
+; win_hit_min - is (mouse X / mouse Y) inside the minimize box?
+; IN:  AX = mouse x
+;      BX = mouse y
+; OUT: CF = 1 if inside, else 0
+; ========================================================================
+win_hit_min:
+    push cx
+    mov cx, [win_x]
+    add cx, [win_w]
+    sub cx, WIN_MIN_OFF
     cmp ax, cx
     jl .no
     add cx, WIN_CLOSE_W

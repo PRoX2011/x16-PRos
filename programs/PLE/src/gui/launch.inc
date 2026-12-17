@@ -24,6 +24,7 @@ open_window:
     mov word [w_w + si], WW
     mov word [w_h + si], WH
     mov byte [w_max + bx], 0
+    mov byte [w_min + bx], 0
 
     mov ah, 0x0E
     int 0x22
@@ -85,6 +86,7 @@ close_window:
     cmp bl, MAX_WIN
     jae .skip
     mov byte [w_open + bx], 0
+    mov byte [w_min + bx], 0
 .skip:
     call full_repaint
     popa
@@ -196,6 +198,7 @@ reap_dead_windows:
 .dead:
     mov bx, [.i]
     mov byte [w_open + bx], 0
+    mov byte [w_min + bx], 0
     mov byte [.changed], 1
 .next:
     inc word [.i]
@@ -247,6 +250,108 @@ toggle_maximize:
     mov al, bl
     call publish_window
     call full_repaint
+    popa
+    ret
+
+; ========================================================================
+; ZOOM_WIN_TRAY - animate slot BL between window rect and tray pill rect
+; IN  : BL = window slot, AL = 0 (win -> tray) or 1 (tray -> win)
+;       CX = pill x, DX = pill width
+; OUT : nothing (all registers preserved)
+; ========================================================================
+zoom_win_tray:
+    pusha
+    mov si, zoom_src
+    mov di, zoom_dst
+    test al, al
+    jz .dirs
+    xchg si, di
+.dirs:
+    mov [di + 0], cx
+    mov word [di + 2], 1
+    mov [di + 4], dx
+    mov word [di + 6], 15
+
+    xor bh, bh
+    add bx, bx
+    mov ax, [w_x + bx]
+    mov [si + 0], ax
+    mov ax, [w_y + bx]
+    mov [si + 2], ax
+    mov ax, [w_w + bx]
+    mov [si + 4], ax
+    mov ax, [w_h + bx]
+    mov [si + 6], ax
+
+    mov ah, 0x22
+    int 0x23
+    call zoom_rect
+    popa
+    ret
+
+; ========================================================================
+; MINIMIZE_WINDOW - collapse a window into the top menubar tray
+; IN  : AL = window slot
+; OUT : nothing (all registers preserved)
+; ========================================================================
+minimize_window:
+    pusha
+    xor ah, ah
+    mov bx, ax
+    cmp bx, MAX_WIN
+    jae .done
+    cmp byte [w_open + bx], 0
+    je .done
+    cmp byte [w_min + bx], 0
+    jne .done
+    mov byte [w_min + bx], 1
+    cmp [kbd_slot], bl
+    jne .anim
+    mov byte [kbd_slot], 0xFF
+.anim:
+    call tray_layout
+    mov al, bl
+    call tray_find_rect
+    jc .pub
+    xor al, al
+    call zoom_win_tray
+.pub:
+    mov al, bl
+    call publish_window
+    call publish_all_clips
+    call full_repaint
+.done:
+    popa
+    ret
+
+; ========================================================================
+; RESTORE_WINDOW - bring a minimized window back from the menubar tray
+; IN  : AL = window slot
+; OUT : nothing (all registers preserved)
+; ========================================================================
+restore_window:
+    pusha
+    xor ah, ah
+    mov bx, ax
+    cmp bx, MAX_WIN
+    jae .done
+    cmp byte [w_open + bx], 0
+    je .done
+    cmp byte [w_min + bx], 0
+    je .done
+    mov al, bl
+    call tray_find_rect
+    jc .apply
+    mov al, 1
+    call zoom_win_tray
+.apply:
+    mov byte [w_min + bx], 0
+    mov [kbd_slot], bl
+    mov al, bl
+    call publish_window
+    call publish_all_clips
+    call full_repaint
+.done:
     popa
     ret
 
@@ -306,6 +411,7 @@ adopt_one:
     mov word [w_w + si], WW
     mov word [w_h + si], WH
     mov byte [w_max + bx], 0
+    mov byte [w_min + bx], 0
 
     xor bh, bh
     mov bl, [.slot]

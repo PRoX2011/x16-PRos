@@ -14,9 +14,10 @@
 SURF_CLIP_MAX equ GFX_CLIP_MAX
 SURF_NO_RUN   equ 0xFFFF
 
-surf_windowed db 0
-surf_close    db 0
-surf_dirty    db 0
+surf_windowed  db 0
+surf_close     db 0
+surf_dirty     db 0
+surf_minimized db 0
 surf_ox       dw 0
 surf_oy       dw 0
 surf_w        dw 640
@@ -77,6 +78,11 @@ surf_sync:
     jz .fullscreen
 
     mov byte [surf_windowed], 1
+    mov byte [surf_minimized], 0
+    test al, WM_F_MINIMIZED
+    jz .nmin
+    mov byte [surf_minimized], 1
+.nmin:
     test al, WM_F_CLOSE
     jz .nclose
     mov byte [surf_close], 1
@@ -123,6 +129,7 @@ surf_sync:
     jmp .clip
 .fullscreen:
     mov byte [surf_windowed], 0
+    mov byte [surf_minimized], 0
     cmp byte [surf_mouse_on], 0
     jne .fs_mouse
     mov byte [surf_mouse_on], 1
@@ -555,6 +562,8 @@ surf_begin_paint:
     push ax
     push bx
     push cx
+    cmp byte [surf_minimized], 0
+    jne .skip
     mov ah, 0x20
     int 0x23
     mov [surf_cursor_on], ch
@@ -562,6 +571,9 @@ surf_begin_paint:
     jz .done
     mov ah, 0x22
     int 0x23
+    jmp .done
+.skip:
+    mov byte [surf_cursor_on], 0
 .done:
     pop cx
     pop bx
@@ -1023,6 +1035,8 @@ SURF_MENU_IH    equ 16
 ; ========================================================================
 surf_input:
     pusha
+    cmp byte [surf_minimized], 0
+    jne .minimized
     mov ah, 0x20
     int 0x23
     sub ax, [surf_ox]
@@ -1046,6 +1060,15 @@ surf_input:
     mov al, [surf_mb]
     mov [surf_mb_prev], al
 .same:
+    popa
+    ret
+.minimized:
+    mov word [surf_mx], 0x7FFF
+    mov word [surf_my], 0x7FFF
+    mov byte [surf_mb], 0
+    mov byte [surf_mb_prev], 0
+    mov byte [surf_mpress], 0
+    mov byte [surf_mrelease], 0
     popa
     ret
 
