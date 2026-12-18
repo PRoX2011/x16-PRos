@@ -88,6 +88,9 @@ and redesigned icons.
 6) Fixed file truncate/extend cluster allocation and zero-filling on sparse writes
 7) Fixed CHDIR 12-char paths, MKDIR/RMDIR error codes, date/time validation,
    and PS/2 mouse queries
+8) Fixed SIZE command always showing 15 bytes; now displays full 32-bit
+   file sizes (thanks to TheRealPchol)
+9) PS.BIN and KILL.BIN now support all 8 task slots instead of only the first 4
 
 =======================================================================================
 
