@@ -1,5 +1,11 @@
 %define CLK_COL       (80 - 20 - 1)
 %define DATE_X        ((CLK_COL + 10) * 8)
+%define TRAY_X_TITLE  168
+%define TRAY_X_FULL   22
+%define TRAY_RIGHT    466
+%define TRAY_GAP      4
+%define TRAY_PAD_W    24
+%define TRAY_MINI_PX  13
 
 draw_menubar:
     pusha
@@ -21,11 +27,7 @@ draw_menubar:
     mov al, 0x08
     call gfx_fill_rect
     call draw_star
-    mov si, menu_str
-    mov cl, 3
-    mov ch, 0
-    mov bl, 0xF0
-    call font_print_string
+    call draw_tray
     call draw_clock
     popa
     ret
@@ -174,4 +176,440 @@ tick_clock:
     mov ah, 0x23
     int 0x23
 .ret:
+    ret
+
+; ========================================================================
+; TRAY_LAYOUT - compute tray pill slots, positions and widths (no drawing)
+; IN : nothing
+; OUT : [tray_n], [tray_show_title], [tray_slot], [tray_x], [tray_w]
+; ========================================================================
+tray_layout:
+    pusha
+    mov byte [tray_n], 0
+    mov byte [tray_show_title], 1
+    mov word [.total_w], 0
+
+    xor bx, bx
+.collect:
+    cmp bx, MAX_WIN
+    jae .layout
+    cmp byte [w_open + bx], 0
+    je .cnext
+    cmp byte [w_min + bx], 0
+    je .cnext
+
+    mov al, [tray_n]
+    xor ah, ah
+    mov di, ax
+    mov [tray_slot + di], bl
+
+    mov al, [w_icon + bx]
+    xor ah, ah
+    shl ax, 4
+    add ax, icon_names
+    mov si, ax
+    xor cx, cx
+.mlen:
+    mov al, [si]
+    test al, al
+    jz .mhave
+    cmp al, '.'
+    je .mhave
+    inc si
+    inc cx
+    cmp cx, 8
+    jb .mlen
+.mhave:
+    mov ax, cx
+    shl ax, 3
+    add ax, TRAY_PAD_W
+
+    mov si, di
+    shl si, 1
+    mov [tray_w + si], ax
+    test di, di
+    jz .nogap
+    add word [.total_w], TRAY_GAP
+.nogap:
+    add [.total_w], ax
+    inc byte [tray_n]
+.cnext:
+    inc bx
+    jmp .collect
+
+.layout:
+    cmp byte [tray_n], 0
+    je .done
+
+    mov word [.max_w], 128
+    mov ax, [.total_w]
+    cmp ax, TRAY_RIGHT - TRAY_X_TITLE
+    ja .hide_title
+
+    mov word [.cur_x], TRAY_X_TITLE
+    jmp .place
+
+.hide_title:
+    mov byte [tray_show_title], 0
+    mov word [.cur_x], TRAY_X_FULL
+    mov ax, [.total_w]
+    cmp ax, TRAY_RIGHT - TRAY_X_FULL
+    jbe .place
+
+    mov al, [tray_n]
+    xor ah, ah
+    mov bx, ax
+    dec ax
+    mov cx, TRAY_GAP
+    mul cx
+    mov dx, TRAY_RIGHT - TRAY_X_FULL
+    sub dx, ax
+    mov ax, dx
+    xor dx, dx
+    div bx
+    mov [.max_w], ax
+
+.place:
+    xor bx, bx
+.pitem:
+    cmp bl, [tray_n]
+    jae .done
+    mov si, bx
+    shl si, 1
+    mov ax, [tray_w + si]
+    cmp ax, [.max_w]
+    jbe .wok
+    mov ax, [.max_w]
+    mov [tray_w + si], ax
+.wok:
+    mov dx, [.cur_x]
+    mov [tray_x + si], dx
+    add dx, ax
+    add dx, TRAY_GAP
+    mov [.cur_x], dx
+    inc bx
+    jmp .pitem
+
+.done:
+    popa
+    ret
+.total_w dw 0
+.cur_x   dw 0
+.max_w   dw 0
+
+; ========================================================================
+; TRAY_FIND_RECT - look up a minimized slot's pill position in the tray
+; IN  : AL = window slot
+; OUT : CF = 0, CX = x, DX = width (found)
+;       CF = 1 (not found)
+; ========================================================================
+tray_find_rect:
+    push ax
+    push bx
+    push si
+    xor bx, bx
+.scan:
+    cmp bl, [tray_n]
+    jae .miss
+    cmp [tray_slot + bx], al
+    je .hit
+    inc bx
+    jmp .scan
+.hit:
+    mov si, bx
+    shl si, 1
+    mov cx, [tray_x + si]
+    mov dx, [tray_w + si]
+    pop si
+    pop bx
+    pop ax
+    clc
+    ret
+.miss:
+    pop si
+    pop bx
+    pop ax
+    stc
+    ret
+
+; ========================================================================
+; DRAW_TRAY - draw minimized windows as pills in bar
+; IN : nothing
+; OUT : [tray_n], [tray_slot], [tray_x], [tray_w] populated
+; ========================================================================
+draw_tray:
+    pusha
+    call tray_layout
+    cmp byte [tray_show_title], 0
+    je .draw_loop
+    mov si, menu_str
+    mov cl, 3
+    mov ch, 0
+    mov bl, 0xF0
+    call font_print_string
+
+.draw_loop:
+    mov byte [.i], 0
+.ditem:
+    mov al, [.i]
+    cmp al, [tray_n]
+    jae .done
+    xor ah, ah
+    mov si, ax
+    shl si, 1
+
+    mov ax, [tray_w + si]
+    mov [.pw], ax
+    mov ax, [tray_x + si]
+    mov [.px], ax
+
+    mov cx, [.px]
+    mov dx, 1
+    mov si, [.pw]
+    mov di, 15
+    mov al, 15
+    call gfx_fill_rect
+
+    mov cx, [.px]
+    mov dx, 1
+    mov si, [.pw]
+    mov di, 15
+    mov al, 0
+    call gfx_rect
+
+    mov cx, [.px]
+    inc cx
+    mov bx, [.px]
+    add bx, [.pw]
+    mov dx, 16
+    mov al, 7
+    call gfx_hline
+
+    mov bl, [.i]
+    xor bh, bh
+    mov bl, [tray_slot + bx]
+    mov al, [w_icon + bx]
+    mov [.ico], al
+    mov cx, [.px]
+    add cx, 4
+    mov dx, 2
+    call draw_tray_icon
+
+    mov ax, [.pw]
+    sub ax, TRAY_PAD_W
+    jle .next_item
+    shr ax, 3
+    mov bx, ax
+    mov al, [.ico]
+    xor ah, ah
+    shl ax, 4
+    add ax, icon_names
+    mov si, ax
+    mov cx, [.px]
+    add cx, 20
+    mov dx, 1
+    call draw_tray_label
+
+.next_item:
+    inc byte [.i]
+    jmp .ditem
+
+.done:
+    popa
+    ret
+.px      dw 0
+.pw      dw 0
+.i       db 0
+.ico     db 0
+
+; ========================================================================
+; DRAW_TRAY_ICON - draw 13x13 mini icon from 32x32 cache
+; IN : AL = icon index, CX = x0, DX = y0
+; OUT : nothing (all registers preserved)
+; ========================================================================
+draw_tray_icon:
+    pusha
+    mov [.x0], cx
+    mov [.y0], dx
+    xor ah, ah
+    mov bx, ax
+    cmp byte [icon_has_logo + bx], 0
+    jne .has_logo
+
+    mov cx, [.x0]
+    inc cx
+    mov dx, [.y0]
+    inc dx
+    mov si, 11
+    mov di, 11
+    mov al, 0
+    call gfx_rect
+    popa
+    ret
+
+.has_logo:
+    shl bx, 10
+    add bx, LOGO_CACHE_OFF + 99
+    mov si, bx
+    xor bp, bp
+.row:
+    cmp bp, TRAY_MINI_PX
+    jae .done
+    xor di, di
+.col:
+    cmp di, TRAY_MINI_PX
+    jae .next_row
+
+    mov al, [si]
+    mov ah, [si + 1]
+    call .darker
+    mov ah, [si + 32]
+    call .darker
+    mov ah, [si + 33]
+    call .darker
+
+    mov cx, [.x0]
+    add cx, di
+    mov dx, [.y0]
+    add dx, bp
+    call gfx_pixel
+
+    add si, 2
+    inc di
+    jmp .col
+.next_row:
+    add si, 38
+    inc bp
+    jmp .row
+.done:
+    popa
+    ret
+.darker:
+    cmp al, 0
+    je .dk_ret
+    cmp ah, 0
+    je .dk_take
+    cmp al, 8
+    je .dk_ret
+    cmp ah, 8
+    je .dk_take
+    cmp al, 15
+    je .dk_take
+    cmp ah, 15
+    je .dk_ret
+    cmp al, 7
+    je .dk_take
+.dk_ret:
+    ret
+.dk_take:
+    mov al, ah
+    ret
+.x0 dw 0
+.y0 dw 0
+
+draw_tray_label:
+    pusha
+    mov [.sptr], si
+    mov [.penx], cx
+    mov [.peny], dx
+    mov [.left], bx
+.ch:
+    cmp word [.left], 0
+    jle .done
+    mov si, [.sptr]
+    mov al, [si]
+    test al, al
+    jz .done
+    cmp al, '.'
+    je .done
+    inc si
+    mov [.sptr], si
+    xor ah, ah
+    shl ax, 4
+    add ax, [font_data_off]
+    mov [.gptr], ax
+    mov word [.r], 1
+.row:
+    cmp word [.r], 14
+    jae .next_ch
+    push es
+    mov es, [font_data_seg]
+    mov bx, [.gptr]
+    add bx, [.r]
+    mov al, [es:bx]
+    pop es
+    mov [.gbyte], al
+    mov word [.c], 0
+.col:
+    cmp word [.c], 8
+    jae .next_row
+    mov cl, [.c]
+    mov ah, 0x80
+    shr ah, cl
+    test [.gbyte], ah
+    jz .next_col
+    mov cx, [.penx]
+    add cx, [.c]
+    mov dx, [.peny]
+    add dx, [.r]
+    xor al, al
+    call gfx_pixel
+.next_col:
+    inc word [.c]
+    jmp .col
+.next_row:
+    inc word [.r]
+    jmp .row
+.next_ch:
+    add word [.penx], 8
+    dec word [.left]
+    jmp .ch
+.done:
+    popa
+    ret
+.sptr  dw 0
+.penx  dw 0
+.peny  dw 0
+.left  dw 0
+.gptr  dw 0
+.gbyte db 0
+.r     dw 0
+.c     dw 0
+
+; ========================================================================
+; TRAY_HANDLE_PRESS - restore minimized window when pill clicked
+; IN : [mx], [my]
+; OUT : CF = 1 if click was consumed by a tray pill, else CF = 0
+; ========================================================================
+tray_handle_press:
+    pusha
+    cmp word [my], MENUBAR_H
+    jae .miss
+    mov al, [tray_n]
+    test al, al
+    jz .miss
+    xor bx, bx
+.scan:
+    cmp bl, [tray_n]
+    jae .miss
+    mov si, bx
+    shl si, 1
+    mov ax, [mx]
+    cmp ax, [tray_x + si]
+    jl .next
+    mov dx, [tray_x + si]
+    add dx, [tray_w + si]
+    cmp ax, dx
+    jge .next
+    mov al, [tray_slot + bx]
+    call restore_window
+    popa
+    stc
+    ret
+.next:
+    inc bx
+    jmp .scan
+.miss:
+    popa
+    clc
     ret

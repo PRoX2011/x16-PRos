@@ -3,7 +3,7 @@ com_30h:
     push si
     push di
 
-    mov ax, 0x1E03  ; AL=major(3), AH=minor(30)
+    mov ax, [cs:cfg_dos_version]
     mov ds, [cs:dos_current_psp]
     mov si, [0x2C]
     test si, si
@@ -63,7 +63,7 @@ com_30h:
     jmp .entry
 
 .default:
-    mov ax, 0x1E03
+    mov ax, [cs:cfg_dos_version]
 .done:
     xor bx, bx
     xor cx, cx

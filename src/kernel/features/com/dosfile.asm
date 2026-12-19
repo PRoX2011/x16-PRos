@@ -929,7 +929,6 @@ dosfile_open:
     mov [si + DF_FLAGS], al
     mov byte [si + DF_REFS], 1
 
-    call dosfile_materialise
     call dosvars_sync_sft
     call path_restore
 
@@ -986,12 +985,19 @@ dosfile_open:
 .buf_paras  dw 0
 
 ; ==================================================================
-; dosfile_close_slot - flush a dirty buffer back to disk and release it.
+; dosfile_flush_slot - write a dirty slot's data/metadata to disk
+;                      without closing the handle.
 ; IN : SI = slot
 ;      DS = KERNEL_DATA_SEG
 ; OUT: CF = 1 if the file could not be written back
 ; ==================================================================
-dosfile_close_slot:
+dosfile_flush_slot:
+    test byte [si + DF_FLAGS], DFF_DIRTY
+    jnz .do_flush
+    clc
+    ret
+
+.do_flush:
     mov byte [cs:dosf_flush_failed], 0
     pusha
     push es
@@ -1002,9 +1008,6 @@ dosfile_close_slot:
     mov ax, KERNEL_DATA_SEG
     mov es, ax
     call dosfile_swap_dir
-
-    test byte [si + DF_FLAGS], DFF_DIRTY
-    jz .no_flush
 
     test byte [si + DF_FLAGS], DFF_STREAM
     jnz .streamed
@@ -1025,9 +1028,9 @@ dosfile_close_slot:
     mov cx, [si + DF_SIZE]
     mov dx, [si + DF_SIZE + 2]
     call fs_set_file_info
-    jnc .no_flush
+    jnc .flushed
     mov byte [cs:dosf_flush_failed], 1
-    jmp .no_flush
+    jmp .done
 
 .not_streamed:
     push si
@@ -1043,33 +1046,59 @@ dosfile_close_slot:
     mov di, [si + DF_SIZE + 2]
     mov bx, [si + DF_SIZE]
     call fs_write_huge_file
-    jnc .no_flush
+    jc .write_err
+
+    mov ax, com_path_buffer
+    call fs_get_file_size
+    jc .flushed
+    mov [si + DF_FIRST], cx
+    mov word [si + DF_CCLUS], 0
+    mov word [si + DF_CIDX], 0
+    jmp .flushed
+
+.write_err:
     mov byte [cs:dosf_flush_failed], 1
+    jmp .done
 
-.no_flush:
+.flushed:
+    and byte [si + DF_FLAGS], ~DFF_DIRTY & 0xFF
+
+.done:
     call dosfile_swap_dir
-    mov ax, [si + DF_SEG]
-    test ax, ax
-    jz .no_buffer
-    call dosmem_free
-
-.no_buffer:
-    mov byte [si + DF_FLAGS], 0
-    mov word [si + DF_SEG], 0
-    mov word [si + DF_PARAS], 0
-
     pop ax
     call dos_drive_back
     pop es
     popa
 
     cmp byte [cs:dosf_flush_failed], 0
-    jne .write_error
+    jne .failed
     clc
     ret
 
-.write_error:
+.failed:
     stc
+    ret
+
+; ==================================================================
+; dosfile_close_slot - flush a dirty buffer back to disk and release it.
+; IN : SI = slot
+;      DS = KERNEL_DATA_SEG
+; OUT: CF = 1 if the file could not be written back
+; ==================================================================
+dosfile_close_slot:
+    call dosfile_flush_slot
+    pushf
+    push ax
+    mov ax, [si + DF_SEG]
+    test ax, ax
+    jz .no_buffer
+    call dosmem_free
+.no_buffer:
+    mov byte [si + DF_FLAGS], 0
+    mov word [si + DF_SEG], 0
+    mov word [si + DF_PARAS], 0
+    pop ax
+    popf
     ret
 
 ; ==================================================================
@@ -1115,7 +1144,7 @@ dosfile_swap_dir:
 ;                 so it outlives the process that opened the file.
 ; ==================================================================
 dosfile_alloc:
-    call dosmem_alloc
+    call dosmem_alloc_top
     jc .done
     push bx
     mov bx, 0x0008

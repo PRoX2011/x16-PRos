@@ -2,7 +2,8 @@
                         FILE SYSTEM INFORMATION
 ===========================================================================
 
-x16-PRos uses the FAT12 file system, the same format used
+x16-PRos supports FAT12 (floppies, disks up to 32 MB) and FAT16
+(hard disks up to 2 GB), the same format used
 by MS-DOS and early Windows versions so you can CRUD this disks.
 
 FILE NAMES
@@ -35,6 +36,9 @@ SUPPORTED FILE TYPES
   .BMP   Bitmap images, up to 320x240, 256 colors.
          View with the VIEW command.
 
+  .PCX   640x480 16-color images used as GUI wallpapers
+         (stored in PLE/GUI/IMAGES/).
+
   .IMF   Music files for AdLib/OPL2 sound cards.
          Play with IMFPLAY.
 
@@ -52,16 +56,17 @@ SUPPORTED FILE TYPES
 
 FOLDER STRUCTURE
 -------------------------------------------
-  /         Root directory (up to 224 files)
+  /         Root directory (up to 224 files on FAT12, 512 on FAT16)
   BIN/      Programs and applications
   COM/      MS-DOS .COM programs
   EXE/      MS-DOS .EXE programs
-  PLE/      PRos large executables
+  PLE/      PRos large executables and GUI programs
   CONF/     Configuration files
   DOCS/     Documentation (you are reading it now)
   BMP/      Images
   MUSIC/    Music and sound files
   FONTS/    Terminal fonts
   THEMES/   Terminal color themes
+  ASM/      Example assembly sources for PRASM
 
 ===========================================================================

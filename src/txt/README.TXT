@@ -1,6 +1,6 @@
 ===========================================================================
                        x16-PRos Operating System
-                           Version 1.0.0
+                              Version 1.2
 ===========================================================================
 
 Welcome to x16-PRos!
@@ -19,6 +19,7 @@ DOCUMENTATION:
   CONFIGS.TXT  - How to configure the system
   LIMITS.TXT   - System limits good to know about
   EDMAN.TXT    - Manual for the ED text editor
+  PRASM.TXT    - Manual for the PRASM native assembler
 
 Website: https://x16-pros.prosdev.org/
 GitHub:  https://github.com/PRoX2011/x16-PRos

@@ -1,11 +1,18 @@
-INSTALL_FILE_SEG     equ 0x3000
+INSTALL_FILE_SEG     equ 0x4000
 INSTALL_FILE_MAX_HI  equ (0xA000 - INSTALL_FILE_SEG) >> 12
 INSTALL_MAX_ENTRIES  equ 224
 INSTALL_LIST_BYTES   equ INSTALL_MAX_ENTRIES * 18
-INSTALL_MAX_DEPTH    equ 3
-INSTALL_ROOT_ENTS    equ 224
-INSTALL_ROOT_SECS    equ 14
+INSTALL_MAX_DEPTH    equ 6
+INSTALL_LISTS_OFF    equ 0x0000
+
+INSTALL_FAT12_ENTS   equ 224
+INSTALL_FAT12_RSECS  equ 14
 INSTALL_FAT12_MAX    equ 4084
+
+INSTALL_FAT16_ENTS   equ 512
+INSTALL_FAT16_RSECS  equ 32
+INSTALL_FAT16_MIN    equ 4085
+INSTALL_FAT16_MAX    equ 65524
 
 INSTALL_MAX_HDD      equ 14
 INSTALL_MAX_DRIVES   equ 16
@@ -48,6 +55,7 @@ install_run:
     pusha
     push es
 
+    mov byte [install_fs_mode], 0
     call install_probe_drives
     cmp byte [install_count], 0
     je .leave_text
@@ -79,6 +87,14 @@ install_run:
     je .up
     cmp ah, 0x50
     je .down
+    cmp ah, 0x4B
+    je .fs_prev
+    cmp ah, 0x4D
+    je .fs_next
+    cmp al, 'f'
+    je .fs_next
+    cmp al, 'F'
+    je .fs_next
     jmp .loop
 
 .up:
@@ -99,8 +115,31 @@ install_run:
     call install_draw_info
     jmp .loop
 
+.fs_prev:
+    mov al, [install_fs_mode]
+    test al, al
+    jnz .fs_dec
+    mov al, 3
+.fs_dec:
+    dec al
+    mov [install_fs_mode], al
+    call install_draw_info
+    jmp .loop
+
+.fs_next:
+    mov al, [install_fs_mode]
+    inc al
+    cmp al, 3
+    jb .fs_set
+    xor al, al
+.fs_set:
+    mov [install_fs_mode], al
+    call install_draw_info
+    jmp .loop
+
 .pick:
-    movzx bx, byte [install_index]
+    xor bh, bh
+    mov bl, [install_index]
     shl bx, 4
     add bx, install_table
     mov al, [bx]
@@ -109,6 +148,15 @@ install_run:
     cmp al, [install_current_letter]
     je .switch_only
 
+    call install_resolve_fs
+    jnc .fs_valid
+    mov si, install_msg_fs_bad
+    mov bl, INST_ATTR_ERR
+    call install_status_paint
+    jmp .loop
+
+.fs_valid:
+    mov [install_target_fs], al
     call install_status_busy
     call install_clone_disk
     jc .err
@@ -116,7 +164,7 @@ install_run:
 .switch_only:
     mov al, [install_chosen_letter]
     mov [install_letter_buf], al
-    mov byte [install_letter_buf+1], 0
+    mov byte [install_letter_buf + 1], 0
     mov ah, 0x12
     mov si, install_letter_buf
     int 0x22
@@ -135,6 +183,57 @@ install_run:
 .leave_text:
     pop es
     popa
+    ret
+
+; =======================================================================
+; INSTALL_RESOLVE_FS
+; IN : BX = pointer to 16-byte install_table entry
+; OUT: AL = resolved FS (1 = FAT12, 2 = FAT16)
+;      CF = 1 if selected mode is incompatible with drive capacity
+; =======================================================================
+install_resolve_fs:
+    cmp byte [install_fs_mode], 1
+    je .force_fat12
+    cmp byte [install_fs_mode], 2
+    je .force_fat16
+
+    ; HDD > 16 MiB (> 32768 sectors)? -> FAT16, else FAT12
+    cmp byte [bx + 2], 2
+    jne .auto_fat12
+    cmp word [bx + 10], 0
+    jne .auto_fat16
+    cmp word [bx + 8], 32768
+    ja .auto_fat16
+.auto_fat12:
+    mov al, 1
+    clc
+    ret
+.auto_fat16:
+    mov al, 2
+    clc
+    ret
+
+.force_fat12:
+    mov al, 1
+    ; reject FAT12 on >= 32 MiB (>= 65536 sectors)
+    cmp word [bx + 10], 0
+    jne .incompatible
+    clc
+    ret
+
+.force_fat16:
+    mov al, 2
+    ; reject FAT16 on < +-2.1 MiB (< 4200 sectors, cannot reach 4085 clusters)
+    cmp word [bx + 10], 0
+    jne .ok16
+    cmp word [bx + 8], 4200
+    jb .incompatible
+.ok16:
+    clc
+    ret
+
+.incompatible:
+    stc
     ret
 
 install_init_index:
@@ -180,8 +279,19 @@ install_probe_drives:
     mov dl, 0x80
     int 0x13
     pop es
-    jc .probe_done
-    movzx cx, dl
+    jc .hdd_count_bda
+    xor ch, ch
+    mov cl, dl
+    jmp .hdd_count_ready
+.hdd_count_bda:
+    push ds
+    xor ax, ax
+    mov ds, ax
+    mov al, [0x0475]
+    pop ds
+    xor ch, ch
+    mov cl, al
+.hdd_count_ready:
     test cx, cx
     jz .probe_done
     cmp cx, INSTALL_MAX_HDD
@@ -234,7 +344,8 @@ install_probe_one:
     cmp al, INSTALL_MAX_DRIVES
     jae .leave
 
-    movzx bx, al
+    xor bh, bh
+    mov bl, al
     shl bx, 4
     add bx, install_table
 
@@ -245,15 +356,27 @@ install_probe_one:
     push es
     push ds
     pop es
+    mov si, 3
+.read_boot:
     mov ax, 0x0201
     mov cx, 0x0001
     xor dh, dh
+    mov dl, [.in_dl]
     mov bx, install_sector_buf
     stc
     int 0x13
+    jnc .read_boot_ok
+    xor ah, ah
+    mov dl, [.in_dl]
+    int 0x13
+    dec si
+    jnz .read_boot
     pop es
     pop bx
-    jc .floppy_letter
+    jmp .floppy_letter
+.read_boot_ok:
+    pop es
+    pop bx
     cmp word [install_sector_buf + 11], 512
     jne .floppy_letter
     cmp byte [install_sector_buf + 21], 0xF8
@@ -270,54 +393,109 @@ install_probe_one:
 .floppy_letter:
     mov al, 'A'
     add al, [.in_dl]
+    mov ah, 1
     jmp .set_letter
 .hdd_letter:
     mov al, [install_next_hdd]
     inc byte [install_next_hdd]
+    mov ah, 2
 .set_letter:
-    mov [bx+0], al
+    mov [bx + 0], al
     mov dl, [.in_dl]
-    mov [bx+1], dl
-
-    mov al, 1
-    cmp dl, 0x80
-    jb .set_type
-    mov al, 2
-.set_type:
-    mov [bx+2], al
-    mov byte [bx+3], 0
+    mov [bx + 1], dl
+    mov [bx + 2], ah
+    mov byte [bx + 3], 0
 
     mov al, [.r_ch]
     mov ah, [.r_cl]
     shr ah, 6
     inc ax
-    mov [bx+4], ax
+    mov [bx + 4], ax                ; cylinders
 
     mov al, [.r_dh]
     inc al
     jnz .heads_ok
     mov al, 255
 .heads_ok:
-    mov [bx+6], al
+    mov [bx + 6], al                ; heads
 
     mov al, [.r_cl]
     and al, 0x3F
     jz .leave
-    mov [bx+7], al
+    mov [bx + 7], al                ; spt
 
-    push dx
-    movzx ax, byte [bx+6]
-    movzx dx, byte [bx+7]
+    xor ah, ah
+    mov al, [bx + 6]
+    xor dh, dh
+    mov dl, [bx + 7]
     mul dx
-    mov dx, [bx+4]
-    mul dx
-    test dx, dx
-    jz .keep
-    mov ax, 0xFFFF
-.keep:
-    mov [bx+8], ax
-    pop dx
+    mul word [bx + 4]
+    mov [bx + 8], ax
+    mov [bx + 10], dx
 
+    cmp byte [.in_dl], 0x80
+    jb .clamp_cap
+
+    push bx
+    mov ah, 0x41
+    mov bx, 0x55AA
+    mov dl, [.in_dl]
+    stc
+    int 0x13
+    mov ax, bx
+    pop bx
+    jc .clamp_cap
+    cmp ax, 0xAA55
+    jne .clamp_cap
+    test cl, 0x01
+    jz .clamp_cap
+    or byte [bx + 3], 0x01
+
+    push bx
+    mov word [install_edd_buf], 26
+    mov word [install_edd_buf + 16], 0
+    mov word [install_edd_buf + 18], 0
+    mov word [install_edd_buf + 20], 0
+    mov word [install_edd_buf + 22], 0
+    mov si, install_edd_buf
+    mov dl, [.in_dl]
+    mov ah, 0x48
+    stc
+    int 0x13
+    pop bx
+    jc .clamp_cap
+
+    mov ax, [install_edd_buf + 16]
+    mov dx, [install_edd_buf + 18]
+    mov cx, ax
+    or cx, dx
+    or cx, [install_edd_buf + 20]
+    or cx, [install_edd_buf + 22]
+    jz .clamp_cap
+
+    cmp word [install_edd_buf + 20], 0
+    jne .cap_2gb
+    cmp word [install_edd_buf + 22], 0
+    jne .cap_2gb
+    mov [bx + 8], ax
+    mov [bx + 10], dx
+    jmp .clamp_cap
+
+.cap_2gb:
+    mov word [bx + 8], 0xFE00
+    mov word [bx + 10], 0x003F
+
+.clamp_cap:
+    cmp word [bx + 10], 0x0040
+    jae .set_max16
+    cmp word [bx + 10], 0x003F
+    jne .cap_ok
+    cmp word [bx + 8], 0xFE00
+    jbe .cap_ok
+.set_max16:
+    mov word [bx + 8], 0xFE00
+    mov word [bx + 10], 0x003F
+.cap_ok:
     inc byte [install_count]
 .leave:
     popa
@@ -432,7 +610,8 @@ install_draw_list:
     add al, INST_LIST_Y
     mov [.row_y], al
 
-    movzx bx, byte [.idx]
+    xor bh, bh
+    mov bl, [.idx]
     shl bx, 4
     add bx, install_table
     mov [.entry], bx
@@ -481,7 +660,7 @@ install_draw_list:
     call font_put_char
 
     mov bx, [.entry]
-    cmp byte [bx+2], 1
+    cmp byte [bx + 2], 1
     jne .lbl_hdd
     mov si, install_lbl_floppy
     jmp .lbl_print
@@ -525,12 +704,13 @@ install_draw_info:
     mov dh, INST_INFO_H - 3
     call font_fill_rect
 
-    movzx bx, byte [install_index]
+    xor bh, bh
+    mov bl, [install_index]
     shl bx, 4
     add bx, install_table
     mov [.entry], bx
 
-    cmp byte [bx+2], 2
+    cmp byte [bx + 2], 2
     jne .floppy_colors
     mov byte [.accent], 0x01
     mov byte [.bar_attr], 0x71
@@ -589,7 +769,7 @@ install_draw_info:
     call font_put_char
 
     mov bx, [.entry]
-    cmp byte [bx+2], 2
+    cmp byte [bx + 2], 2
     jne .brand_floppy
     mov si, install_lbl_brand
     mov bl, 0x1F
@@ -603,8 +783,7 @@ install_draw_info:
     call font_print_string
 
     mov bx, [.entry]
-    mov byte [.line], INST_INFO_INNER_Y
-    add byte [.line], INST_IC_H + 2
+    mov byte [.line], INST_INFO_INNER_Y + INST_IC_H + 2
 
     mov si, install_lbl_drive
     mov cl, INST_INFO_INNER_X
@@ -625,7 +804,7 @@ install_draw_info:
     mov bl, INST_ATTR_DIM
     call font_print_string
     mov bx, [.entry]
-    cmp byte [bx+2], 1
+    cmp byte [bx + 2], 1
     jne .t_hdd
     mov si, install_lbl_floppy
     jmp .t_print
@@ -644,7 +823,7 @@ install_draw_info:
     mov bl, INST_ATTR_DIM
     call font_print_string
     mov bx, [.entry]
-    mov al, [bx+1]
+    mov al, [bx + 1]
     mov cl, INST_INFO_INNER_X + 8
     mov ch, [.line]
     mov bl, INST_ATTR_NORMAL
@@ -657,7 +836,7 @@ install_draw_info:
     mov bl, INST_ATTR_DIM
     call font_print_string
     mov bx, [.entry]
-    mov ax, [bx+4]
+    mov ax, [bx + 4]
     mov cl, INST_INFO_INNER_X + 8
     mov ch, [.line]
     mov bl, INST_ATTR_NORMAL
@@ -667,7 +846,8 @@ install_draw_info:
     call font_put_char
     inc cl
     mov bx, [.entry]
-    movzx ax, byte [bx+6]
+    xor ah, ah
+    mov al, [bx + 6]
     mov bl, INST_ATTR_NORMAL
     call install_print_dec
     mov al, '/'
@@ -675,7 +855,8 @@ install_draw_info:
     call font_put_char
     inc cl
     mov bx, [.entry]
-    movzx ax, byte [bx+7]
+    xor ah, ah
+    mov al, [bx + 7]
     mov bl, INST_ATTR_NORMAL
     call install_print_dec
     inc byte [.line]
@@ -686,7 +867,13 @@ install_draw_info:
     mov bl, INST_ATTR_DIM
     call font_print_string
     mov bx, [.entry]
-    mov ax, [bx+8]
+    mov ax, [bx + 8]
+    mov dx, [bx + 10]
+    test dx, dx
+    jnz .size_mb
+    cmp ax, 20480
+    jae .size_mb
+
     shr ax, 1
     mov cl, INST_INFO_INNER_X + 8
     mov ch, [.line]
@@ -699,6 +886,71 @@ install_draw_info:
     mov si, install_lbl_kb
     mov bl, INST_ATTR_DIM
     call font_print_string
+    jmp .size_done
+
+.size_mb:
+    mov al, ah
+    mov ah, dl
+    mov dl, dh
+    xor dh, dh
+    shr dx, 1
+    rcr ax, 1
+    shr dx, 1
+    rcr ax, 1
+    shr dx, 1
+    rcr ax, 1
+    mov cl, INST_INFO_INNER_X + 8
+    mov ch, [.line]
+    mov bl, INST_ATTR_NORMAL
+    call install_print_dec
+    mov al, ' '
+    mov bl, INST_ATTR_NORMAL
+    call font_put_char
+    inc cl
+    mov si, install_lbl_mb
+    mov bl, INST_ATTR_DIM
+    call font_print_string
+.size_done:
+    inc byte [.line]
+
+    mov si, install_lbl_fs
+    mov cl, INST_INFO_INNER_X
+    mov ch, [.line]
+    mov bl, INST_ATTR_DIM
+    call font_print_string
+
+    mov bx, [.entry]
+    call install_resolve_fs
+    mov [.res_fs], al
+    mov byte [.fs_bad], 0
+    jnc .fs_attr_ok
+    mov byte [.fs_bad], 1
+.fs_attr_ok:
+
+    cmp byte [install_fs_mode], 0
+    je .fs_str_auto
+    cmp byte [install_fs_mode], 1
+    je .fs_str_12
+    mov si, install_fs_str_16
+    jmp .fs_str_draw
+.fs_str_12:
+    mov si, install_fs_str_12
+    jmp .fs_str_draw
+.fs_str_auto:
+    mov si, install_fs_auto_12
+    cmp byte [.res_fs], 2
+    jne .fs_str_draw
+    mov si, install_fs_auto_16
+
+.fs_str_draw:
+    mov bl, INST_ATTR_BUSY
+    cmp byte [.fs_bad], 0
+    je .fs_do_print
+    mov bl, INST_ATTR_ERR
+.fs_do_print:
+    mov cl, INST_INFO_INNER_X + 8
+    mov ch, [.line]
+    call font_print_string
 
     add byte [.line], 2
 
@@ -709,7 +961,19 @@ install_draw_info:
     mov si, install_msg_source
     mov bl, INST_ATTR_OK
     jmp .footer_print
+
 .target_msg:
+    cmp byte [.fs_bad], 0
+    je .target_ok
+    mov si, install_msg_fs_small
+    cmp byte [.res_fs], 2
+    je .target_bad_pr
+    mov si, install_msg_fs_large
+.target_bad_pr:
+    mov bl, INST_ATTR_ERR
+    jmp .footer_print
+
+.target_ok:
     mov si, install_msg_target
     mov bl, INST_ATTR_BUSY
 .footer_print:
@@ -723,6 +987,8 @@ install_draw_info:
 .accent   db 0
 .bar_attr db 0
 .line     db 0
+.res_fs   db 1
+.fs_bad   db 0
 
 install_status_busy:
     pusha
@@ -788,7 +1054,6 @@ install_status_paint:
 
 install_draw_progress:
     pusha
-    ; Clear progress row
     mov al, INST_ATTR_NORMAL >> 4
     mov cl, INST_INFO_X + 1
     mov ch, INST_INFO_Y + INST_INFO_H - 4
@@ -819,7 +1084,7 @@ install_draw_progress:
     ret
 
 ; ==================================================================
-; Sector-by-sector clone
+; Clone / Format + Recur. Copy
 ; ==================================================================
 install_clone_disk:
     pusha
@@ -841,134 +1106,96 @@ install_clone_disk:
 .src_default:
     mov bx, install_table
 .src_found:
-    mov al, [bx+1]
+    mov al, [bx + 1]
     mov [install_source_bios], al
-    movzx ax, byte [bx+6]
+    mov al, [bx + 2]
+    mov [install_src_type], al
+    mov al, [bx + 3]
+    and al, 1
+    mov [install_src_lba_ok], al
+    xor ah, ah
+    mov al, [bx + 6]
     mov [install_src_heads], ax
-    movzx ax, byte [bx+7]
+    xor ah, ah
+    mov al, [bx + 7]
     mov [install_src_spt], ax
-    mov ax, [bx+8]
+    mov ax, [bx + 8]
+    mov [install_src_total_lo], ax
     mov [install_total], ax
+    mov ax, [bx + 10]
+    mov [install_src_total_hi], ax
 
-    movzx bx, byte [install_index]
+    xor bh, bh
+    mov bl, [install_index]
     shl bx, 4
     add bx, install_table
-    mov al, [bx+1]
-    mov [install_target_bios], al
-    movzx ax, byte [bx+6]
-    mov [install_tgt_heads], ax
-    movzx ax, byte [bx+7]
-    mov [install_tgt_spt], ax
-    mov al, [bx+0]
+    mov al, [bx + 0]
     mov [install_target_letter], al
-    mov ax, [bx+8]
-    mov [install_tgt_total], ax
-    cmp ax, [install_total]
-    jae .have_total
-    mov [install_total], ax
-.have_total:
+    mov al, [bx + 1]
+    mov [install_target_bios], al
+    mov al, [bx + 3]
+    and al, 1
+    mov [install_tgt_lba_ok], al
+    xor ah, ah
+    mov al, [bx + 6]
+    mov [install_tgt_heads], ax
+    xor ah, ah
+    mov al, [bx + 7]
+    mov [install_tgt_spt], ax
+    mov ax, [bx + 8]
+    mov [install_tgt_total_lo], ax
+    mov dx, [bx + 10]
+    mov [install_tgt_total_hi], dx
+
     mov word [install_lba], 0
     call install_draw_progress
 
-    movzx bx, byte [install_index]
-    shl bx, 4
-    add bx, install_table
-    cmp byte [bx+2], 2
-    je .hdd_install
+    ; sector by sector clone ONLY for identical FAT12 floppies in auto mode
+    cmp byte [install_fs_mode], 0
+    jne .format_and_copy
+    cmp byte [install_target_fs], 1
+    jne .format_and_copy
+    cmp byte [bx + 2], 1
+    jne .format_and_copy
+    cmp byte [install_src_type], 1
+    jne .format_and_copy
+    cmp word [install_src_total_hi], 0
+    jne .format_and_copy
+    cmp word [install_tgt_total_hi], 0
+    jne .format_and_copy
+    mov ax, [install_src_heads]
+    cmp ax, [install_tgt_heads]
+    jne .format_and_copy
+    mov ax, [install_src_spt]
+    cmp ax, [install_tgt_spt]
+    jne .format_and_copy
+    mov ax, [install_src_total_lo]
+    cmp ax, [install_tgt_total_lo]
+    jne .format_and_copy
 
 .copy:
     mov ax, [install_lba]
     cmp ax, [install_total]
     jae .ok
 
-    mov ax, [install_src_heads]
-    mov [install_chs_heads], ax
-    mov ax, [install_src_spt]
-    mov [install_chs_spt], ax
     mov ax, [install_lba]
-    call install_lba_to_chs
+    xor dx, dx
+    call install_read_source
+    jc .fail
 
-    mov ax, [install_chs_cyl]
-    mov ch, al
-    mov ah, ah
-    shl ah, 6
-    or ah, [install_chs_sec]
-    mov cl, ah
-    mov dh, [install_chs_head]
-    mov dl, [install_source_bios]
-    mov bx, install_sector_buf
-    mov ax, 0x0201
-    mov si, 3
-.try_read:
-    int 0x13
-    jnc .read_ok
-    dec si
-    jz .fail
-    xor ah, ah
-    int 0x13
-    push si
-    mov ax, [install_chs_cyl]
-    mov ch, al
-    mov ah, ah
-    shl ah, 6
-    or ah, [install_chs_sec]
-    mov cl, ah
-    mov dh, [install_chs_head]
-    mov dl, [install_source_bios]
-    mov bx, install_sector_buf
-    mov ax, 0x0201
-    pop si
-    jmp .try_read
-.read_ok:
-    mov ax, [install_tgt_heads]
-    mov [install_chs_heads], ax
-    mov ax, [install_tgt_spt]
-    mov [install_chs_spt], ax
     mov ax, [install_lba]
-    call install_lba_to_chs
-
-    mov ax, [install_chs_cyl]
-    mov ch, al
-    mov ah, ah
-    shl ah, 6
-    or ah, [install_chs_sec]
-    mov cl, ah
-    mov dh, [install_chs_head]
-    mov dl, [install_target_bios]
-    mov bx, install_sector_buf
-    mov ax, 0x0301
-    mov si, 3
-.try_write:
-    int 0x13
-    jnc .write_ok
-    dec si
-    jz .fail
-    xor ah, ah
-    int 0x13
-    push si
-    mov ax, [install_chs_cyl]
-    mov ch, al
-    mov ah, ah
-    shl ah, 6
-    or ah, [install_chs_sec]
-    mov cl, ah
-    mov dh, [install_chs_head]
-    mov dl, [install_target_bios]
-    mov bx, install_sector_buf
-    mov ax, 0x0301
-    pop si
-    jmp .try_write
-.write_ok:
+    xor dx, dx
+    call install_write_target
+    jc .fail
 
     inc word [install_lba]
-
     mov ax, [install_lba]
     test ax, 0x001F
     jnz .copy
     call install_draw_progress
     jmp .copy
 
-.hdd_install:
+.format_and_copy:
     call install_format_target
     jc .fail
     call install_copy_tree
@@ -990,71 +1217,168 @@ install_clone_disk:
     stc
     ret
 
+; =======================================================================
+; INSTALL_FORMAT_TARGET - Format target as FAT12 or FAT16 superfloppy
+; =======================================================================
 install_format_target:
     pusha
     push es
     push ds
     pop es
 
+    cmp byte [install_target_fs], 2
+    je .fmt_fat16
+
+    ; ================== FAT12 SIZING ==================
+    mov word [install_fmt_rents], INSTALL_FAT12_ENTS
+    mov word [install_fmt_rsecs], INSTALL_FAT12_RSECS
     mov word [install_fmt_spc], 1
-.pick:
-    mov ax, [install_tgt_total]
+
+.pick12:
+    mov ax, [install_tgt_total_lo]
     cmp ax, 64
     jbe .fail
-    sub ax, 33
+    sub ax, 1 + INSTALL_FAT12_RSECS + 2
     xor dx, dx
     div word [install_fmt_spc]
     cmp ax, INSTALL_FAT12_MAX
-    jbe .have_spc
-.bigger:
+    jbe .have_spc12
+.bigger12:
     shl word [install_fmt_spc], 1
     cmp word [install_fmt_spc], 64
-    jbe .pick
+    jbe .pick12
     jmp .fail
 
-.have_spc:
-    call install_fat_secs
+.have_spc12:
+    call install_fat12_secs
     mov [install_fmt_spf], ax
 
-.recheck:
+.recheck12:
     mov ax, [install_fmt_spf]
     shl ax, 1
-    add ax, 1 + INSTALL_ROOT_SECS
+    add ax, 1 + INSTALL_FAT12_RSECS
     mov [install_fmt_data], ax
 
     mov bx, ax
-    mov ax, [install_tgt_total]
+    mov ax, [install_tgt_total_lo]
     sub ax, bx
     jbe .fail
     xor dx, dx
     div word [install_fmt_spc]
     cmp ax, INSTALL_FAT12_MAX
-    ja .bigger
+    ja .bigger12
 
-    call install_fat_secs
+    call install_fat12_secs
     cmp ax, [install_fmt_spf]
-    jbe .sizing_done
+    jbe .copy_boot12
     mov [install_fmt_spf], ax
-    jmp .recheck
-.sizing_done:
+    jmp .recheck12
 
-    mov ax, [install_src_heads]
-    mov [install_chs_heads], ax
-    mov ax, [install_src_spt]
-    mov [install_chs_spt], ax
-    xor ax, ax
-    call install_read_source
-    jc .fail
+.copy_boot12:
+    mov si, install_boot12
+    jmp .write_bpb
+
+    ; ================== FAT16 SIZING ==================
+.fmt_fat16:
+    mov word [install_fmt_rents], INSTALL_FAT16_ENTS
+    mov word [install_fmt_rsecs], INSTALL_FAT16_RSECS
+    mov word [install_fmt_spc], 1
+
+.pick16:
+    mov ax, [install_tgt_total_lo]
+    mov dx, [install_tgt_total_hi]
+    sub ax, 1 + INSTALL_FAT16_RSECS + 32
+    sbb dx, 0
+    jb .fail
+    call install_div_spc_32
+    test dx, dx
+    jnz .bigger16
+    cmp ax, INSTALL_FAT16_MAX
+    ja .bigger16
+    cmp ax, INSTALL_FAT16_MIN
+    jb .fail
+    jmp .have_spc16
+
+.bigger16:
+    shl word [install_fmt_spc], 1
+    cmp word [install_fmt_spc], 64
+    jbe .pick16
+    jmp .fail
+
+.have_spc16:
+    call install_fat16_secs
+    mov [install_fmt_spf], ax
+
+.recheck16:
+    mov ax, [install_fmt_spf]
+    shl ax, 1
+    add ax, 1 + INSTALL_FAT16_RSECS
+    mov [install_fmt_data], ax
+
+    mov ax, [install_tgt_total_lo]
+    mov dx, [install_tgt_total_hi]
+    sub ax, [install_fmt_data]
+    sbb dx, 0
+    jb .fail
+    call install_div_spc_32
+    test dx, dx
+    jnz .bigger16
+    cmp ax, INSTALL_FAT16_MAX
+    ja .bigger16
+    cmp ax, INSTALL_FAT16_MIN
+    jb .fail
+
+    call install_fat16_secs
+    cmp ax, [install_fmt_spf]
+    jbe .copy_boot16
+    mov [install_fmt_spf], ax
+    jmp .recheck16
+
+.copy_boot16:
+    mov si, install_boot16
+
+    ; ================== PATCH & WRITE BOOT SECTOR ==================
+.write_bpb:
+    mov di, install_sector_buf
+    mov cx, 256
+    cld
+    rep movsw
+
+    mov byte [install_fmt_media], 0xF8
+    cmp byte [install_target_bios], 0x80
+    jae .media_set
+    cmp word [install_tgt_total_hi], 0
+    jne .media_set
+    cmp word [install_tgt_total_lo], 5760
+    ja .media_set
+    mov byte [install_fmt_media], 0xF0
+.media_set:
 
     mov word [install_sector_buf + 11], 512
     mov ax, [install_fmt_spc]
     mov [install_sector_buf + 13], al
     mov word [install_sector_buf + 14], 1
     mov byte [install_sector_buf + 16], 2
-    mov word [install_sector_buf + 17], INSTALL_ROOT_ENTS
-    mov ax, [install_tgt_total]
+    mov ax, [install_fmt_rents]
+    mov [install_sector_buf + 17], ax
+
+    cmp word [install_tgt_total_hi], 0
+    jne .big_total
+    mov ax, [install_tgt_total_lo]
     mov [install_sector_buf + 19], ax
-    mov byte [install_sector_buf + 21], 0xF8
+    mov word [install_sector_buf + 32], 0
+    mov word [install_sector_buf + 34], 0
+    jmp .after_total
+.big_total:
+    mov word [install_sector_buf + 19], 0
+    mov ax, [install_tgt_total_lo]
+    mov [install_sector_buf + 32], ax
+    mov ax, [install_tgt_total_hi]
+    mov [install_sector_buf + 34], ax
+.after_total:
+
+    mov al, [install_fmt_media]
+    mov [install_sector_buf + 21], al
     mov ax, [install_fmt_spf]
     mov [install_sector_buf + 22], ax
     mov ax, [install_tgt_spt]
@@ -1063,21 +1387,16 @@ install_format_target:
     mov [install_sector_buf + 26], ax
     mov word [install_sector_buf + 28], 0
     mov word [install_sector_buf + 30], 0
-    mov word [install_sector_buf + 32], 0
-    mov word [install_sector_buf + 34], 0
     mov al, [install_target_bios]
     and al, 0x80
     mov [install_sector_buf + 36], al
 
-    mov ax, [install_tgt_heads]
-    mov [install_chs_heads], ax
-    mov ax, [install_tgt_spt]
-    mov [install_chs_spt], ax
-
     xor ax, ax
+    xor dx, dx
     call install_write_target
     jc .fail
 
+    ; ================== WRITE 2 FAT COPIES ==================
     mov word [install_fmt_copy], 0
 .fat_copy:
     mov ax, [install_fmt_copy]
@@ -1088,15 +1407,25 @@ install_format_target:
     mov [install_fmt_lba], ax
 
     call install_blank_buf
-    mov byte [install_sector_buf + 0], 0xF8
+    mov al, [install_fmt_media]
+    mov [install_sector_buf + 0], al
     mov byte [install_sector_buf + 1], 0xFF
     mov byte [install_sector_buf + 2], 0xFF
+    cmp byte [install_target_fs], 2
+    jne .fat_hdr_ready
+    mov byte [install_sector_buf + 3], 0xFF
+.fat_hdr_ready:
+
     mov word [install_fmt_left], 0
 .fat_sector:
     mov ax, [install_fmt_lba]
+    xor dx, dx
     call install_write_target
     jc .fail
+    cmp word [install_fmt_left], 0
+    jne .already_blank
     call install_blank_buf
+.already_blank:
     inc word [install_fmt_lba]
     inc word [install_fmt_left]
     mov ax, [install_fmt_left]
@@ -1106,28 +1435,47 @@ install_format_target:
     inc word [install_fmt_copy]
     jmp .fat_copy
 
+    ; ================== WRITE ROOT DIRECTORY ==================
 .fats_done:
+    call install_blank_buf
     mov ax, [install_fmt_data]
-    sub ax, INSTALL_ROOT_SECS
+    sub ax, [install_fmt_rsecs]
     mov [install_fmt_lba], ax
     mov word [install_fmt_left], 0
 .root_sector:
     mov ax, [install_fmt_lba]
+    xor dx, dx
     call install_write_target
     jc .fail
     inc word [install_fmt_lba]
     inc word [install_fmt_left]
-    cmp word [install_fmt_left], INSTALL_ROOT_SECS
+    mov ax, [install_fmt_left]
+    cmp ax, [install_fmt_rsecs]
     jb .root_sector
 
     pop es
     popa
     clc
     ret
+
 .fail:
     pop es
     popa
     stc
+    ret
+
+install_div_spc_32:
+    push cx
+    mov cx, [install_fmt_spc]
+.shift:
+    cmp cx, 1
+    jbe .done
+    shr dx, 1
+    rcr ax, 1
+    shr cx, 1
+    jmp .shift
+.done:
+    pop cx
     ret
 
 install_blank_buf:
@@ -1146,67 +1494,135 @@ install_blank_buf:
 
 install_read_source:
     push bx
+    push cx
+    mov cx, [install_src_heads]
+    mov [install_chs_heads], cx
+    mov cx, [install_src_spt]
+    mov [install_chs_spt], cx
+    mov cl, [install_src_lba_ok]
+    mov [install_io_lba_ok], cl
     mov bl, [install_source_bios]
     mov bh, 0x02
     call install_sector_io
+    pop cx
     pop bx
     ret
 
 install_write_target:
     push bx
+    push cx
+    mov cx, [install_tgt_heads]
+    mov [install_chs_heads], cx
+    mov cx, [install_tgt_spt]
+    mov [install_chs_spt], cx
+    mov cl, [install_tgt_lba_ok]
+    mov [install_io_lba_ok], cl
     mov bl, [install_target_bios]
     mov bh, 0x03
     call install_sector_io
+    pop cx
     pop bx
     ret
 
 install_sector_io:
-    push bx
-    push cx
-    push dx
-    push si
-    mov [.op], bh
-    mov [.drive], bl
-    call install_lba_to_chs
-    mov ax, [install_chs_cyl]
-    mov ch, al
-    mov ah, ah
-    shl ah, 6
-    or ah, [install_chs_sec]
-    mov cl, ah
-    mov dh, [install_chs_head]
-    mov dl, [.drive]
-    mov bx, install_sector_buf
-    mov ah, [.op]
-    mov al, 1
-    int 0x13
-    pop si
-    pop dx
-    pop cx
-    pop bx
-    ret
-.op    db 0
-.drive db 0
-
-
-install_lba_to_chs:
     push ax
     push bx
     push cx
     push dx
+    push si
+    push di
+
+    mov [.lba_lo], ax
+    mov [.lba_hi], dx
+    mov [.op], bh
+    mov [.drive], bl
+    mov di, 3
+
+.retry:
+    cmp byte [install_io_lba_ok], 0
+    je .chs
+
+    mov word [install_dap + 0], 0x0010
+    mov word [install_dap + 2], 1
+    mov word [install_dap + 4], install_sector_buf
+    mov [install_dap + 6], ds
+    mov ax, [.lba_lo]
+    mov [install_dap + 8], ax
+    mov ax, [.lba_hi]
+    mov [install_dap + 10], ax
+    mov word [install_dap + 12], 0
+    mov word [install_dap + 14], 0
+
+    mov si, install_dap
+    mov dl, [.drive]
+    mov ax, 0x4200
+    cmp byte [.op], 0x02
+    je .do_int13
+    mov ax, 0x4300
+    jmp .do_int13
+
+.chs:
+    mov bx, [install_chs_spt]
+    test bx, bx
+    jz .fail
+    mov cx, [.lba_lo]
+    mov ax, [.lba_hi]
     xor dx, dx
-    div word [install_chs_spt]
+    div bx
+    xchg ax, cx
+    div bx
     inc dl
-    mov [install_chs_sec], dl
-    xor dx, dx
-    div word [install_chs_heads]
-    mov [install_chs_head], dl
-    mov [install_chs_cyl], ax
+    mov si, dx
+
+    mov bx, [install_chs_heads]
+    test bx, bx
+    jz .fail
+    cmp cx, bx
+    jae .fail
+    mov dx, cx
+    div bx
+    cmp ax, 1024
+    jae .fail
+
+    mov dh, dl
+    mov cx, si
+    mov ch, al
+    shl ah, 6
+    or cl, ah
+    mov dl, [.drive]
+    mov bx, install_sector_buf
+    mov ah, [.op]
+    mov al, 1
+
+.do_int13:
+    stc
+    int 0x13
+    jnc .ok
+    dec di
+    jz .fail
+    xor ah, ah
+    mov dl, [.drive]
+    int 0x13
+    jmp .retry
+
+.ok:
+    clc
+    jmp .done
+.fail:
+    stc
+.done:
+    pop di
+    pop si
     pop dx
     pop cx
     pop bx
     pop ax
     ret
+
+.lba_lo dw 0
+.lba_hi dw 0
+.op     db 0
+.drive  db 0
 
 install_print_hex:
     push ax
@@ -1295,6 +1711,8 @@ install_copy_tree:
     mov word [install_skipped], 0
     mov byte [install_skip_name], 0
     call install_copy_level
+    call install_sel_target
+    call install_enter_path
     call install_sel_source
     call install_enter_path
     popa
@@ -1305,10 +1723,12 @@ install_copy_level:
 
     call install_sel_source
     call install_enter_path
+    jc .done
     call install_list_base
     mov si, di
     mov ah, 0x01
     int 0x22
+    jc .done
 
     call install_depth_slot
     mov [install_counts + bx], dx
@@ -1334,12 +1754,12 @@ install_copy_level:
 
     call install_make_name
 
-    test byte [di+16], 0x10
+    test byte [di + 16], 0x10
     jnz .subdir
 
-    mov ax, [di+12]
+    mov ax, [di + 12]
     mov [install_fsize_lo], ax
-    mov ax, [di+14]
+    mov ax, [di + 14]
     mov [install_fsize_hi], ax
 
     cmp ax, INSTALL_FILE_MAX_HI
@@ -1349,6 +1769,10 @@ install_copy_level:
 .fits:
     call install_sel_source
     call install_enter_path
+    jnc .src_dir_ok
+    call install_note_skip
+    jmp .advance
+.src_dir_ok:
     mov si, install_name
     xor cx, cx
     mov dx, INSTALL_FILE_SEG
@@ -1361,6 +1785,10 @@ install_copy_level:
 .loaded:
     call install_sel_target
     call install_enter_path
+    jnc .tgt_dir_ok
+    call install_note_skip
+    jmp .advance
+.tgt_dir_ok:
     mov si, install_name
     xor cx, cx
     mov dx, INSTALL_FILE_SEG
@@ -1373,20 +1801,25 @@ install_copy_level:
     jmp .advance
 
 .subdir:
-    mov al, [install_depth]
-    cmp al, INSTALL_MAX_DEPTH - 1
-    jae .advance
-
     call install_sel_target
     call install_enter_path
+    jc .subdir_skip
     mov si, install_name
     mov ah, 0x0B
     int 0x22
+
+    mov al, [install_depth]
+    cmp al, INSTALL_MAX_DEPTH - 1
+    jae .advance
 
     call install_push_path
     inc byte [install_depth]
     call install_copy_level
     dec byte [install_depth]
+    jmp .advance
+.subdir_skip:
+    call install_note_skip
+    jmp .advance
 
 .advance:
     call install_depth_slot
@@ -1433,7 +1866,7 @@ install_list_base:
     mov al, [install_depth]
     mov dx, INSTALL_LIST_BYTES
     mul dx
-    mov di, install_lists
+    mov di, INSTALL_LISTS_OFF
     add di, ax
     pop dx
     pop ax
@@ -1470,7 +1903,7 @@ install_enter_path:
     xor cx, cx
 .walk:
     cmp cl, [install_depth]
-    jae .done
+    jae .ok
     mov al, 13
     mul cl
     mov si, install_path
@@ -1479,10 +1912,16 @@ install_enter_path:
     mov ah, 0x09
     int 0x22
     pop cx
+    jc .fail
     inc cl
     jmp .walk
-.done:
+.ok:
     popa
+    clc
+    ret
+.fail:
+    popa
+    stc
     ret
 
 install_push_path:
@@ -1540,7 +1979,7 @@ install_make_name:
     popa
     ret
 
-install_fat_secs:
+install_fat12_secs:
     push bx
     push cx
     push dx
@@ -1557,19 +1996,47 @@ install_fat_secs:
     pop bx
     ret
 
+install_fat16_secs:
+    push dx
+    xor dx, dx
+    add ax, 2
+    adc dx, 0
+    add ax, 255
+    adc dx, 0
+    mov al, ah
+    mov ah, dl
+    pop dx
+    ret
+
 ; ==================================================================
 ; Data section
 ; ==================================================================
 
 section .data
 
+install_boot12:
+    incbin "bin/BOOT.BIN"
+
+install_boot16:
+    incbin "bin/BOOT16.BIN"
+
 install_count            db 0
 install_next_hdd         db 'C'
 install_index            db 0
+install_fs_mode          db 0       ; 0 = Auto, 1 = FAT12, 2 = FAT16
+install_target_fs        db 1       ; 1 = FAT12, 2 = FAT16
 install_current_letter   db 'A'
 install_chosen_letter    db 'A'
 install_source_bios      db 0
 install_target_bios      db 0
+install_src_type         db 1
+install_src_lba_ok       db 0
+install_tgt_lba_ok       db 0
+install_io_lba_ok        db 0
+install_src_total_lo     dw 2880
+install_src_total_hi     dw 0
+install_tgt_total_lo     dw 0
+install_tgt_total_hi     dw 0
 install_letter_buf       db 0, 0
 
 install_src_heads        dw 2
@@ -1578,13 +2045,10 @@ install_tgt_heads        dw 2
 install_tgt_spt          dw 18
 install_chs_heads        dw 2
 install_chs_spt          dw 18
-install_chs_cyl          dw 0
-install_chs_head         db 0
-install_chs_sec          db 0
 install_lba              dw 0
 install_total            dw 2880
 
-install_hint_str         db 'Up/Down: Select   Enter: Install   Esc: Skip', 0
+install_hint_str         db 'Up/Dn: Drive   Left/Right: FS   Enter: Install   Esc: Skip', 0
 
 install_box_title        db 'Available drives:', 0
 install_info_title       db 'Selected drive:', 0
@@ -1599,25 +2063,37 @@ install_lbl_type         db 'Type:  ', 0
 install_lbl_bios         db 'BIOS:  ', 0
 install_lbl_chs          db 'C/H/S: ', 0
 install_lbl_size         db 'Size:  ', 0
-install_lbl_kb           db 'KB', 0
+install_lbl_fs           db 'FS:    ', 0
+install_lbl_kb           db 'KiB', 0
+install_lbl_mb           db 'MiB', 0
 install_lbl_prog         db 'Item: ', 0
+
+install_fs_auto_12       db 'Auto (FAT12)', 0
+install_fs_auto_16       db 'Auto (FAT16)', 0
+install_fs_str_12        db 'FAT12', 0
+install_fs_str_16        db 'FAT16', 0
 
 install_msg_source       db 'Currently active drive.', 0
 install_msg_target       db 'Will be formatted and filled.', 0
+install_msg_fs_small     db 'Disk too small for FAT16 (min 3 MiB).', 0
+install_msg_fs_large     db 'Disk >= 32 MiB: select Auto or FAT16.', 0
+install_msg_fs_bad       db 'Incompatible FS! Use Left/Right.', 0
 install_msg_skip         db 'Skipped: ', 0
 install_msg_busy         db 'Installing, please wait...', 0
 install_msg_done         db 'Done. Press any key to continue.', 0
 install_msg_err          db 'Disk error. Press any key.', 0
 
 install_target_letter    db 'C'
-install_tgt_total        dw 0
 
 install_fmt_spc          dw 1
 install_fmt_spf          dw 1
+install_fmt_rents        dw 224
+install_fmt_rsecs        dw 14
 install_fmt_data         dw 33
 install_fmt_lba          dw 0
 install_fmt_left         dw 0
 install_fmt_copy         dw 0
+install_fmt_media        db 0xF8
 
 install_depth            db 0
 install_skipped          dw 0
@@ -1628,9 +2104,8 @@ install_name             times 16 db 0
 install_path             times INSTALL_MAX_DEPTH * 13 db 0
 install_counts           times INSTALL_MAX_DEPTH dw 0
 install_idxs             times INSTALL_MAX_DEPTH dw 0
-install_lists            times INSTALL_MAX_DEPTH * INSTALL_LIST_BYTES db 0
 
+install_dap              times 16 db 0
+install_edd_buf          times 32 db 0
 install_table            times INSTALL_MAX_DRIVES * INSTALL_ENTRY_BYTES db 0
 install_sector_buf       times 512 db 0
-
-; damn, I`m tired

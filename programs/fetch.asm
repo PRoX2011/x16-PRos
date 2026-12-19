@@ -565,23 +565,25 @@ start:
     mov cl, 6
     shl dx, cl
     or ax, dx
-    mov [mem_free_kb], ax
+    movzx eax, ax
+    mov [mem_free_kb], eax
 
     int 0x12
-    mov [mem_total_kb], ax
+    movzx eax, ax
+    mov [mem_total_kb], eax
 
     call add_xms_memory
 
-    mov cx, [mem_total_kb]
-    sub cx, [mem_free_kb]
-    call print_number
+    mov eax, [mem_total_kb]
+    sub eax, [mem_free_kb]
+    call print_number32
 
     mov ah, 0x01
     mov si, kib_sep_str
     int 0x21
 
-    mov cx, [mem_total_kb]
-    call print_number
+    mov eax, [mem_total_kb]
+    call print_number32
 
     mov ah, 0x01
     mov si, kib_str
@@ -942,15 +944,46 @@ add_xms_memory:
     je .done
     cmp bl, 0x81
     je .done
-    add [mem_free_kb], dx
+    add [mem_free_kb], edx
     mov eax, ecx
     inc eax
     shr eax, 10
-    sub ax, 1024
-    add [mem_total_kb], ax
+    sub eax, 1024
+    add [mem_total_kb], eax
 .done:
     pop es
     popad
+    ret
+
+print_number32:
+    push eax
+    push ebx
+    push cx
+    push edx
+
+    mov ebx, 10
+    xor cx, cx
+
+.digit_loop:
+    xor edx, edx
+    div ebx
+    push dx
+    inc cx
+    test eax, eax
+    jnz .digit_loop
+
+.output_loop:
+    pop ax
+    add al, '0'
+    mov ah, 0x0E
+    mov bl, 0x0F
+    int 0x10
+    loop .output_loop
+
+    pop edx
+    pop cx
+    pop ebx
+    pop eax
     ret
 
 print_number:
@@ -1043,8 +1076,8 @@ block_char     db 0xDB, 0
 x_char         db 'x', 0
 kib_sep_str    db 'KiB / ', 0
 kib_str        db 'KiB', 0
-mem_free_kb    dw 0
-mem_total_kb   dw 0
+mem_free_kb    dd 0
+mem_total_kb   dd 0
 xms_entry      dd 0
 
 host_buf       times HOST_MAX + 1 db 0

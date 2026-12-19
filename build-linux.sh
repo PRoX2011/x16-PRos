@@ -15,8 +15,8 @@ FLAG_NO_LOGO_DISPLAY=0
 FLAG_NO_SETUP=0
 FLAG_DTM=0  # DTM - Dev Tesing Mode
 
-MAX_KERNEL_LOADER_BYTES=57344   # 0xE000 - kernel image must end before disk_buffer
-KERNEL_SIZE_WARN_BYTES=55296    # 0xD800 - warn 2 KiB before the ceiling
+MAX_KERNEL_LOADER_BYTES=62464   # 0xF400 - kernel image must end before disk_buffer
+KERNEL_SIZE_WARN_BYTES=60416    # 0xEC00 - warn 2 KiB before the ceiling
 
 for arg in $@; do
     if [ $arg == "-quiet" ]; then FLAG_QUIET_MODE=1; continue; fi
@@ -110,12 +110,17 @@ print_splitline "Starting x16-PRos build..."
 
 echo -e "$NC"
 
-# Compile bootloader
+# Compile bootloaders
 if [ $FLAG_NO_BOOT_RECOMP == 0 ]; then
-    print_info "Compiling bootloader (boot.asm => bin/BOOT.BIN)..."
+    print_info "Compiling FAT12 bootloader (boot.asm => bin/BOOT.BIN)..."
     nasm -f bin src/bootloader/boot.asm -o bin/BOOT.BIN
-    check_error "Bootloader compilation failed"
-    print_ok "Bootloader compiled successfully"
+    check_error "FAT12 bootloader compilation failed"
+    print_ok "FAT12 bootloader compiled successfully"
+
+    print_info "Compiling FAT16 bootloader (boot_fat16.asm => bin/BOOT16.BIN)..."
+    nasm -f bin src/bootloader/boot_fat16.asm -o bin/BOOT16.BIN
+    check_error "FAT16 bootloader compilation failed"
+    print_ok "FAT16 bootloader compiled successfully"
 fi
 
 # Compile kernel
@@ -169,18 +174,16 @@ check_error "FLOPPY2.img formatting failed"
 # ==================================================================
 
 # ==================================================================
-# This section builds the HDD.IMG (10MiB).
+# This section builds the HDD.IMG (64 MiB).
 #
-# The geometry matters!!! FAT12 addresses at most 4084 clusters, so a
-# 10 MiB volume needs 8 sectors to a cluster.
 # Anything dropped into assets/hdd_img ends up on the disk.
 # ==================================================================
 print_splitline "Creating HDD image..."
-print_info "Creating 10 MiB HDD image..."
-dd if=/dev/zero of=disk_img/HDD.img bs=1M count=10 status=none
+print_info "Creating 64 MiB HDD image..."
+dd if=/dev/zero of=disk_img/HDD.img bs=1M count=64 status=none
 check_error "HDD.img creation failed"
 
-mkfs.fat -F 12 -s 8 -r 192 -a -n "x16-PROS" disk_img/HDD.img >/dev/null
+mkfs.fat -F 16 -n "x16-PROS" disk_img/HDD.img >/dev/null
 check_error "HDD.img formatting failed"
 print_ok "HDD image created successfully"
 
@@ -207,94 +210,54 @@ mcopy -i disk_img/x16pros.img bin/KERNEL.BIN ::/
 check_error "Kernel copy failed"
 print_ok "Kernel copied successfully"
 
-# Create BIN directory
-print_splitline "Creating BIN directory..."
-print_info "Creating BIN directory..."
-mmd -i disk_img/x16pros.img ::/BIN.DIR
-check_error "Failed to create BIN directory"
-print_ok "BIN directory created successfully"
+# Create directories on disk images
+print_splitline "Creating directories..."
 
-# Create COM directory
-print_splitline "Creating COM directory..."
-print_info "Creating COM directory..."
-mmd -i disk_img/x16pros.img ::/COM.DIR
-check_error "Failed to create COM directory"
-print_ok "COM directory created successfully"
+dirs_disk_a=(
+    "BIN.DIR"
+    "COM.DIR"
+    "EXE.DIR"
+    "PLE.DIR"
+    "PLE.DIR/GUI.DIR"
+    "PLE.DIR/GUI.DIR/IMAGES.DIR"
+    "BMP.DIR"
+    "CONF.DIR"
+    "CONF.DIR/GUI.DIR"
+    "CONF.DIR/GUI.DIR/WALL.DIR"
+    "DOCS.DIR"
+    "MUSIC.DIR"
+    "FONTS.DIR"
+    "THEMES.DIR"
+    "ASM.DIR"
+)
 
-# Create EXE directory
-print_splitline "Creating EXE directory..."
-print_info "Creating EXE directory..."
-mmd -i disk_img/x16pros.img ::/EXE.DIR
-check_error "Failed to create EXE directory"
-print_ok "EXE directory created successfully"
+for dir in "${dirs_disk_a[@]}"; do
+    print_info "Creating $dir on x16pros.img..."
+    mmd -i disk_img/x16pros.img "::/$dir"
+    check_error "Failed to create $dir on x16pros.img"
+    print_ok "$dir created on x16pros.img"
+done
 
-# Create PLE directory
-print_splitline "Creating PLE directory..."
-print_info "Creating PLE directory..."
-mmd -i disk_img/x16pros.img ::/PLE.DIR
-check_error "Failed to create PLE directory"
-print_ok "PLE directory created successfully"
+dirs_disk_b=(
+    "MUSIC.DIR"
+)
 
-# Create PLE/GUI directory (windowed programs the GUI launches)
-print_info "Creating PLE/GUI directory..."
-mmd -i disk_img/x16pros.img ::/PLE.DIR/GUI.DIR
-check_error "Failed to create PLE/GUI directory"
-print_ok "PLE/GUI directory created successfully"
+for dir in "${dirs_disk_b[@]}"; do
+    print_info "Creating $dir on FLOPPY2.img..."
+    mmd -i disk_img/FLOPPY2.img "::/$dir"
+    check_error "Failed to create $dir on FLOPPY2.img"
+    print_ok "$dir created on FLOPPY2.img"
+done
 
-# Create BMP directory
-print_splitline "Creating BMP directory..."
-print_info "Creating BMP directory..."
-mmd -i disk_img/x16pros.img ::/BMP.DIR
-check_error "Failed to create BMP directory"
-print_ok "BMP directory created successfully"
+dirs_hdd=(
+)
 
-# Create CONF directory
-print_splitline "Creating CONF directory..."
-print_info "Creating CONF directory..."
-mmd -i disk_img/x16pros.img ::/CONF.DIR
-check_error "Failed to create CONF directory"
-print_ok "CONF directory created successfully"
-
-# Create CONF/GUI directory (settings SETTINGS.PLE writes)
-print_info "Creating CONF/GUI directory..."
-mmd -i disk_img/x16pros.img ::/CONF.DIR/GUI.DIR
-check_error "Failed to create CONF/GUI directory"
-print_ok "CONF/GUI directory created successfully"
-
-# Create DOCS directory
-print_splitline "Creating DOCS directory..."
-print_info "Creating DOCS directory..."
-mmd -i disk_img/x16pros.img ::/DOCS.DIR
-check_error "Failed to create DOCS directory"
-print_ok "DOCS directory created successfully"
-
-# Create MUSIC directory
-print_splitline "Creating MUSIC directory..."
-print_info "Creating MUSIC directory..."
-mmd -i disk_img/x16pros.img ::/MUSIC.DIR
-check_error "Failed to create MUSIC directory"
-print_ok "MUSIC directory created successfully"
-
-# Create FONTS directory
-print_splitline "Creating FONTS directory..."
-print_info "Creating FONTS directory..."
-mmd -i disk_img/x16pros.img ::/FONTS.DIR
-check_error "Failed to create FONTS directory"
-print_ok "FONTS directory created successfully"
-
-# Create THEMES directory
-print_splitline "Creating THEMES directory..."
-print_info "Creating THEMES directory..."
-mmd -i disk_img/x16pros.img ::/THEMES.DIR
-check_error "Failed to create THEMES directory"
-print_ok "THEMES directory created successfully"
-
-# Create ASM directory
-print_splitline "Creating ASM directory..."
-print_info "Creating ASM directory..."
-mmd -i disk_img/x16pros.img ::/ASM.DIR
-check_error "Failed to create ASM directory"
-print_ok "ASM directory created successfully"
+for dir in "${dirs_hdd[@]}"; do
+    print_info "Creating $dir on HDD.img..."
+    mmd -i disk_img/HDD.img "::/$dir"
+    check_error "Failed to create $dir on HDD.img"
+    print_ok "$dir created on HDD.img"
+done
 
 # Copy fonts
 print_info "Copying DEFAULT.FNT to disk..."
@@ -316,6 +279,11 @@ print_info "Copying ITALIC.FNT to disk..."
 mcopy -i disk_img/x16pros.img assets/fonts/ITALIC.FNT ::/FONTS.DIR/
 check_error "ITALIC.FNT copy failed"
 print_ok "ITALIC.FNT copied successfully"
+
+print_info "Copying ROUND.FNT to disk..."
+mcopy -i disk_img/x16pros.img assets/fonts/ROUND.FNT ::/FONTS.DIR/
+check_error "ROUND.FNT copy failed"
+print_ok "ROUND.FNT copied successfully"
 
 print_info "Copying DOTS.FNT to disk..."
 mcopy -i disk_img/x16pros.img assets/fonts/DOTS.FNT ::/FONTS.DIR/
@@ -360,12 +328,24 @@ print_ok "FONT.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/XMS.CFG ::/CONF.DIR/
 check_error "XMS.CFG copy failed"
 print_ok "XMS.CFG copied successfully"
+mcopy -i disk_img/x16pros.img src/kernel/configs/ENV.CFG ::/CONF.DIR/
+check_error "ENV.CFG copy failed"
+print_ok "ENV.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/gui/IC_ROUND.CFG ::/CONF.DIR/GUI.DIR/
 check_error "IC_ROUND.CFG copy failed"
 print_ok "IC_ROUND.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/gui/NAME_GAP.CFG ::/CONF.DIR/GUI.DIR/
 check_error "NAME_GAP.CFG copy failed"
 print_ok "NAME_GAP.CFG copied successfully"
+mcopy -i disk_img/x16pros.img src/kernel/configs/gui/wall/VARIANT.CFG ::/CONF.DIR/GUI.DIR/WALL.DIR/
+check_error "VARIANT.CFG copy failed"
+print_ok "VARIANT.CFG copied successfully"
+mcopy -i disk_img/x16pros.img src/kernel/configs/gui/wall/PATERN.CFG ::/CONF.DIR/GUI.DIR/WALL.DIR/
+check_error "PATERN.CFG copy failed"
+print_ok "PATERN.CFG copied successfully"
+mcopy -i disk_img/x16pros.img src/kernel/configs/gui/wall/IMAGE.CFG ::/CONF.DIR/GUI.DIR/WALL.DIR/
+check_error "IMAGE.CFG copy failed"
+print_ok "IMAGE.CFG copied successfully"
 mcopy -i disk_img/x16pros.img src/kernel/configs/SYSTEM.CFG ::/
 check_error "SYSTEM.CFG copy failed"
 print_ok "SYSTEM.CFG copied successfully"
@@ -541,6 +521,8 @@ programs_ple_gui=(
     "programs/PLE/src/windowed/calc.asm CALC.PLE"
     "programs/PLE/src/windowed/settings.asm SETTINGS.PLE"
     "programs/PLE/src/windowed/notepad.asm NOTEPAD.PLE"
+    "programs/PLE/src/windowed/taskman.asm TASKMAN.PLE"
+    "programs/PLE/src/windowed/info.asm INFO.PLE"
 )
 
 for prog in "${programs_ple_gui[@]}"; do
@@ -650,9 +632,17 @@ for file in "${image_files[@]}"; do
     print_ok "$file copied successfully"
 done
 
+for pcx in assets/images/*.PCX; do
+    fname=$(basename "$pcx")
+    print_info "Copying $fname to PLE.DIR/GUI.DIR/IMAGES.DIR..."
+    mcopy -i disk_img/x16pros.img "$pcx" ::/PLE.DIR/GUI.DIR/IMAGES.DIR/
+    check_error "$fname copy failed"
+    print_ok "$fname copied successfully"
+done
+
 # Copy music files
 if [ $FLAG_NO_MUSIC == 0 ]; then
-    print_splitline "Copying music files..."
+    print_splitline "Copying music files to disk A..."
     music_files=(
         "assets/IMF/RICK.IMF"
         "assets/IMF/SONIC.IMF"
@@ -666,12 +656,27 @@ if [ $FLAG_NO_MUSIC == 0 ]; then
         "assets/IMF/DF.IMF"
         "assets/IMF/TRUEHERO.IMF"
         "assets/IMF/CORE.IMF"
-        "assets/WAV/1985.WAV"
+        #"assets/WAV/1985.WAV"
     )
 
     for file in "${music_files[@]}"; do
         print_info "Copying $file..."
         mcopy -i disk_img/x16pros.img $file ::/MUSIC.DIR/
+        check_error "Copy of $file failed"
+        print_ok "$file copied successfully"
+    done
+fi
+
+# Copy music files
+if [ $FLAG_NO_MUSIC == 0 ]; then
+    print_splitline "Copying music files to disk B..."
+    music_files_dsk_b=(
+        "assets/WAV/1985.WAV"
+    )
+
+    for file in "${music_files_dsk_b[@]}"; do
+        print_info "Copying $file..."
+        mcopy -i disk_img/FLOPPY2.img $file ::/MUSIC.DIR/
         check_error "Copy of $file failed"
         print_ok "$file copied successfully"
     done

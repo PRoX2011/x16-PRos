@@ -10,8 +10,9 @@
 
 section .text
 
-TASK_S_FREE   equ 0
-TASK_NAME_LEN equ 16
+TASK_S_FREE     equ 0
+TASK_NAME_LEN   equ 16
+TASK_SLOT_COUNT equ 8
 
 start:
     pusha
@@ -30,7 +31,7 @@ start:
     mov bl, [iter]
     mov ah, 0x17
     int 0x23
-    jc .skip
+    jc .done
 
     mov [save_state], al
     mov [save_flags], ah
@@ -94,8 +95,9 @@ start:
 
 .skip:
     inc byte [iter]
-    cmp byte [iter], 4
+    cmp byte [iter], TASK_SLOT_COUNT
     jb  .loop
+.done:
 
     mov ah, 0x05
     int 0x21

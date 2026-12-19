@@ -383,13 +383,18 @@ find_entry_at:
 
     cmp ax, [fs_root_ents]
     jae .past_end
-    push ax
-    call fs_read_root_dir
-    pop ax
+    mov bx, ax
+    and bx, 0x000F
+    mov cl, 4
+    shr ax, cl
+    add ax, [fs_root_lba]
+    xor dx, dx
+    call fs_read_buf
+    jc .past_end
     mov cl, 5
-    shl ax, cl
+    shl bx, cl
     mov si, disk_buffer
-    add si, ax
+    add si, bx
     jmp .ok
 
 .subdir:
@@ -399,34 +404,17 @@ find_entry_at:
     and bx, 0x0F
     mov [cs:find_slot], bx
 
-    push ax
+    mov cx, ax
     mov ax, [cs:find_dir_cluster]
     call fs_cluster_lba
-    mov [cs:find_lba], ax
-    pop ax
-
-    mov cx, ax
-    test cx, cx
-    jz .sector_ready
+    jcxz .sector_ready
 .advance:
-    mov ax, [cs:find_lba]
-    call fs_next_dir_sector
+    call fs_subdir_next_lba
     jc .past_end
-    mov [cs:find_lba], ax
     loop .advance
 
 .sector_ready:
-    mov ax, [cs:find_lba]
-    call fs_convert_l2hts
-    mov bx, disk_buffer
-    push es
-    mov ax, ds
-    mov es, ax
-    mov ah, 2
-    mov al, 1
-    stc
-    int 13h
-    pop es
+    call fs_read_buf
     jc .past_end
 
     mov si, [cs:find_slot]

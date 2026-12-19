@@ -92,6 +92,15 @@ int33_handler:
     je .sethnd
     cmp ax, 0x0014
     je .swaphnd
+    cmp ax, 0x0021
+    je .reset
+    cmp ax, 0x0024
+    je .version
+    jmp .done
+
+.version:
+    mov bx, 0x0820
+    mov cx, 0x0400
     jmp .done
 
 .reset:

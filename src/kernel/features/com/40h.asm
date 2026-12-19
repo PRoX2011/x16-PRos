@@ -67,10 +67,10 @@ com_40h:
     jmp .ok
 
 .stream_truncate:
-    mov ax, [si + DF_POS]
-    mov dx, [si + DF_POS + 2]
-    mov [si + DF_SIZE], ax
-    mov [si + DF_SIZE + 2], dx
+    add si, DF_STREAM
+    call fs_stream_truncate_desc
+    lea si, [si - DF_STREAM]
+    jc .trunc_fail
     or byte [si + DF_FLAGS], DFF_DIRTY
     xor ax, ax
     jmp .ok
@@ -128,7 +128,22 @@ com_40h:
     jmp .ok
 
 .truncate:
+    mov ax, [si + DF_POS]
+    mov dx, [si + DF_POS + 2]
+    cmp dx, [si + DF_SIZE + 2]
+    jb .trunc_set
+    ja .trunc_grow
+    cmp ax, [si + DF_SIZE]
+    jbe .trunc_set
+.trunc_grow:
+    call dosfile_grow
+    jnc .trunc_fill
+    call dosfile_spill
+    jc .trunc_fail
+    jmp .stream_truncate
+.trunc_fill:
     call dosfile_fill_gap
+.trunc_set:
     mov ax, [si + DF_POS]
     mov dx, [si + DF_POS + 2]
     mov [si + DF_SIZE], ax
@@ -136,6 +151,19 @@ com_40h:
     or byte [si + DF_FLAGS], DFF_DIRTY
     xor ax, ax
     jmp .ok
+
+.trunc_fail:
+    mov ax, 0x001D
+    or word [bp+6], 1
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop bp
+    iret
 
 .full:
     xor ax, ax

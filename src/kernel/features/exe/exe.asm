@@ -38,6 +38,126 @@ exe_execute:
     mov word [exe_tail_seg], 0
     mov bx, [dosmem_top_seg]
     mov [exe_mem_end], bx
+
+    ; Check file size before loading (if > 541KiB use XMS kernel swapping)
+    call fs_get_file_size
+    jc .load_failed
+
+    mov [xswap_stream + FSS_SIZE], bx
+    mov [xswap_stream + FSS_SIZE + 2], dx
+    mov word [xswap_stream + FSS_POS], 0
+    mov word [xswap_stream + FSS_POS + 2], 0
+    mov [xswap_stream + FSS_FIRST], cx
+    mov word [xswap_stream + FSS_CCLUS], 0
+    mov word [xswap_stream + FSS_CIDX], 0
+
+    mov [xswap_mz_lo], bx
+    mov [xswap_mz_hi], dx
+    mov word [xswap_hdr_lo], 0
+
+    mov si, xswap_stream
+    mov bx, 32
+    mov cx, xswap_mz_hdr
+    mov dx, ds
+    call fs_stream_read_desc
+    cmp ax, 28
+    jb .chk_fit
+
+    mov ax, [xswap_mz_hdr + MZ_SIGNATURE]
+    cmp ax, 0x5A4D
+    je .pre_mz_ok
+    cmp ax, 0x4D5A
+    jne .chk_fit
+.pre_mz_ok:
+    mov ax, [xswap_mz_hdr + MZ_MIN_ALLOC]
+    sub ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
+    jbe .pre_no_extra
+    mov [xswap_hdr_lo], ax
+.pre_no_extra:
+
+    mov ax, [xswap_mz_hdr + MZ_HEADER_PARAS]
+    mov bx, 16
+    mul bx
+    mov si, ax
+    mov di, dx
+
+    mov ax, [xswap_mz_hdr + MZ_PAGE_COUNT]
+    test ax, ax
+    jz .chk_fit
+    cmp ax, 0x0800
+    jae .chk_fit
+    mov bx, 512
+    mul bx
+    mov bx, [xswap_mz_hdr + MZ_LAST_PAGE_BYTES]
+    and bx, 0x01FF
+    jz .pre_whole
+    sub ax, 512
+    sbb dx, 0
+    add ax, bx
+    adc dx, 0
+.pre_whole:
+    cmp dx, di
+    jb .chk_fit
+    ja .pre_chk_hi
+    cmp ax, si
+    jbe .chk_fit
+.pre_chk_hi:
+    cmp dx, [xswap_mz_hi]
+    ja .chk_fit
+    jb .pre_use_mz
+    cmp ax, [xswap_mz_lo]
+    jae .chk_fit
+.pre_use_mz:
+    mov [xswap_mz_lo], ax
+    mov [xswap_mz_hi], dx
+
+.chk_fit:
+    mov ax, [xswap_mz_lo]
+    mov dx, [xswap_mz_hi]
+    add ax, 15
+    adc dx, 0
+    cmp dx, 0x0010
+    jae .try_xms
+    mov cl, 4
+    shr ax, cl
+    mov cl, 12
+    shl dx, cl
+    or ax, dx
+    add ax, [xswap_hdr_lo]
+    jc .try_xms
+    mov si, [exe_mem_end]
+    sub si, [exe_load_seg]
+    cmp ax, si
+    ja .try_xms
+
+    mov ax, [xswap_mz_lo]
+    mov dx, [xswap_mz_hi]
+    add ax, 511
+    adc dx, 0
+    mov al, ah
+    mov ah, dl
+    shr ax, 1
+    mov bx, [exe_mem_end]
+    sub bx, [exe_load_seg]
+    jbe .load_failed
+    mov cl, 5
+    shr bx, cl
+    jz .load_failed
+    cmp ax, bx
+    jae .use_avail_secs
+    test ax, ax
+    jz .use_avail_secs
+    mov bx, ax
+.use_avail_secs:
+    mov [fs_huge_max_secs], bx
+    mov ax, [exe_name_ptr]
+    jmp short .do_load
+
+.try_xms:
+    mov bx, [xswap_stream + FSS_SIZE]
+    mov dx, [xswap_stream + FSS_SIZE + 2]
+    mov cx, [xswap_stream + FSS_FIRST]
+    jmp exe_xms_execute
 .layout_ready:
     mov bx, [exe_mem_end]
     sub bx, [exe_load_seg]
@@ -47,6 +167,7 @@ exe_execute:
     jz .load_failed
     mov [fs_huge_max_secs], bx
 
+.do_load:
     xor cx, cx
     mov dx, [exe_load_seg]
     call fs_load_huge_file
@@ -63,12 +184,18 @@ exe_execute:
 .loaded:
     add ax, 15
     adc dx, 0
+    cmp dx, 0x0010
+    jb .file_paras_ok
+    mov ax, 0xFFFF
+    jmp short .store_paras
+.file_paras_ok:
     mov cl, 4
     shr ax, cl
     mov bx, dx
     mov cl, 12
     shl bx, cl
     or ax, bx
+.store_paras:
     mov [exe_total_paras], ax
 
     pop ax
@@ -81,13 +208,27 @@ exe_execute:
     je .sig_ok
     cmp ax, 0x4D5A
     je .sig_ok
-    jmp .bad_sig
+    cmp byte [exe_nested], 0
+    je .bad_sig
+    cmp word [exe_total_paras], 0x0FF0
+    ja .bad_sig
+    mov ax, [exe_psp_seg]
+    mov [exe_code_seg], ax
+    mov word [exe_init_cs], 0
+    mov word [exe_init_ip], 0x0100
+    mov word [exe_init_ss], 0
+    mov word [exe_init_sp], 0xFFFE
+    mov word [dosmem_prog_paras], 0
+    mov [dosmem_prog_base], ax
+    mov bx, [exe_mem_end]
+    mov [exe_mem_top], bx
+    push es
+    mov es, ax
+    mov word [es:0xFFFE], 0
+    pop es
+    jmp .com_ready
 
 .sig_ok:
-    mov ax, [es:MZ_OVERLAY_NUM]
-    test ax, ax
-    jnz .bad_sig
-
     mov ax, [es:MZ_PAGE_COUNT]
     test ax, ax
     jz .image_sized
@@ -205,6 +346,7 @@ exe_execute:
 .reloc_done:
     call exe_strip_header
 
+.com_ready:
     mov ax, KERNEL_DATA_SEG
     mov es, ax
 
@@ -458,6 +600,43 @@ exe_build_psp:
     mov byte [es:0x51], 0x21
     mov byte [es:0x52], 0xCB
 
+    cmp byte [exe_nested], 0
+    je .fcbs_done
+    cmp word [cs:com_exec_blk_seg], 0
+    je .fcbs_done
+
+    push ds
+    push si
+    mov ds, [cs:com_exec_blk_seg]
+    mov bx, [cs:com_exec_blk_off]
+    mov ax, [bx + 8]
+    test ax, ax
+    jz .fcb2
+    push ds
+    mov si, [bx + 6]
+    mov ds, ax
+    mov di, 0x005C
+    mov cx, 8
+    cld
+    rep movsw
+    pop ds
+.fcb2:
+    mov ax, [bx + 12]
+    test ax, ax
+    jz .fcbs_pop
+    push ds
+    mov si, [bx + 10]
+    mov ds, ax
+    mov di, 0x006C
+    mov cx, 8
+    cld
+    rep movsw
+    pop ds
+.fcbs_pop:
+    pop si
+    pop ds
+.fcbs_done:
+
     cmp word [exe_tail_seg], 0
     je .plain_tail
 
@@ -479,6 +658,13 @@ exe_build_psp:
 
     test si, si
     jz .cmd_done
+    cmp byte [si], 0
+    je .cmd_done
+    cmp byte [si], ' '
+    je .cmd_loop
+    mov al, ' '
+    stosb
+    inc cx
 
 .cmd_loop:
     lodsb
@@ -509,9 +695,45 @@ exe_build_env:
     xor di, di
     cld
 
-    mov si, exe_env_strings
-    mov cx, exe_env_strings_len
+    mov ax, [exe_src_env_seg]
+    test ax, ax
+    jz .default_env
+
+    mov cx, [exe_src_env_len]
+    mov word [exe_src_env_seg], 0
+    cmp cx, 2
+    jbe .empty_src_env
+    push ds
+    mov ds, ax
+    xor si, si
     rep movsb
+    pop ds
+
+    cmp byte [es:di - 1], 0
+    je .chk_prev_nul
+    xor al, al
+    stosb
+    stosb
+    jmp .write_argv0
+.chk_prev_nul:
+    cmp byte [es:di - 2], 0
+    je .write_argv0
+    xor al, al
+    stosb
+    jmp .write_argv0
+
+.empty_src_env:
+    xor ax, ax
+    stosw
+    jmp .write_argv0
+
+.default_env:
+    mov si, exe_env_strings
+    mov cx, [exe_env_strings_len]
+    rep movsb
+
+    cmp byte [exe_env_from_cfg], 0
+    jne .env_copied
 
     push ds
     pop es
@@ -520,7 +742,7 @@ exe_build_env:
     mov ax, [dosmem_env_seg]
     mov es, ax
     xor di, di
-    mov cx, exe_env_strings_len
+    mov cx, [exe_env_strings_len]
 .stamp:
     cmp byte [es:di + 1], ':'
     jne .stamp_next
@@ -529,8 +751,10 @@ exe_build_env:
 .stamp_next:
     inc di
     loop .stamp
-    mov di, exe_env_strings_len
+.env_copied:
+    mov di, [exe_env_strings_len]
 
+.write_argv0:
     mov ax, 1
     stosw
 
@@ -595,13 +819,18 @@ exe_env_full_name:
     pop ax
     ret
 
+EXE_ENV_MAX         equ 256
+
 exe_env_strings:
     db 'COMSPEC=A:\COMMAND.COM', 0
     db 'PATH=A:\', 0
     db 'TEMP=C:\', 0
     db 'TMP=C:\', 0
     db 0
-exe_env_strings_len equ $ - exe_env_strings
+exe_env_default_len equ $ - exe_env_strings
+    times EXE_ENV_MAX - exe_env_default_len db 0
+exe_env_strings_len dw exe_env_default_len
+exe_env_from_cfg    db 0
 
 exe_bad_sig_msg     db 'Not an EXE file (bad signature)', 10, 13, 0
 exe_load_failed_msg db 'EXE load failed', 10, 13, 0
@@ -630,3 +859,7 @@ exe_tail_seg        dw 0
 exe_tail_off        dw 0
 exe_mem_top         dw 0
 exe_mem_end         dw 0
+exe_src_env_seg     dw 0
+exe_src_env_len     dw 0
+
+%include "src/kernel/features/exe/exe_xms.asm"

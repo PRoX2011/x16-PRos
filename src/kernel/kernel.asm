@@ -60,9 +60,11 @@ CFG_SCRATCH_OFF      equ 0x1000
 KERNEL_WORK_SEG      equ 0x0060
 DIRLIST_OFF          equ 0x0000
 COMMAND_HISTORY_OFF  equ 0x2800
-DISK_BUFFER_OFF      equ 0xE000
-DISK_BUFFER_SIZE     equ 0x1C00
-KERNEL_WORK_END_OFF  equ DISK_BUFFER_OFF + DISK_BUFFER_SIZE  ; 0xFC00
+DISK_BUFFER_OFF      equ 0xF400
+FAT_CACHE_OFF        equ 0xF600
+FS_STREAM_SECTOR     equ 0xFA00
+DISK_BUFFER_SIZE     equ 0x0200
+KERNEL_WORK_END_OFF  equ 0xFC00
 
 FS_STAGE_SEG         equ KERNEL_WORK_SEG
 FS_STAGE_OFF         equ 0x3800
@@ -610,6 +612,10 @@ get_cmd:
     mov di, bg_string
     call string_string_compare
     jc near bg_command
+
+    mov di, dosver_string
+    call string_string_compare
+    jc near dosver_command
 
     mov di, terry_string
     call string_string_compare
@@ -1320,6 +1326,7 @@ list_directory:
 
     mov ax, [es:si+12]
     mov dx, [es:si+14]
+    mov bl, COLOR_WHITE
     call .print_size_decimal
     jmp .after_size
 
@@ -1377,23 +1384,24 @@ list_directory:
 
     call fs_free_space
     call fs_clus_to_kb
-    mov [.freespace], ax
+    mov [.freespace_lo], ax
+    mov [.freespace_hi], dx
     mov ax, [fs_total_clus]
     call fs_clus_to_kb
-    sub ax, [.freespace]
-    call string_int_to_string
-    mov si, ax
-    call print_string_green
+    sub ax, [.freespace_lo]
+    sbb dx, [.freespace_hi]
+    mov bl, COLOR_GREEN
+    call .print_size_decimal
     mov si, .kb_msg
     call print_string
 
     call print_newline
     call print_newline
 
-    mov ax, [.freespace]
-    call string_int_to_string
-    mov si, ax
-    call print_string_green
+    mov ax, [.freespace_lo]
+    mov dx, [.freespace_hi]
+    mov bl, COLOR_GREEN
+    call .print_size_decimal
     mov si, .free_msg
     call print_string
 
@@ -1403,6 +1411,7 @@ list_directory:
     jmp get_cmd
 
 .print_size_decimal:
+    mov [.sd_color], bl
     mov word [.size_digits], 0
     push bx
     push cx
@@ -1430,13 +1439,13 @@ list_directory:
     jne .sd_pop_digits
     mov ah, 0x0E
     mov al, '0'
-    mov bl, COLOR_WHITE
+    mov bl, [.sd_color]
     int 0x10
     mov word [.size_digits], 1
     jmp .sd_done
 .sd_pop_digits:
     mov ah, 0x0E
-    mov bl, COLOR_WHITE
+    mov bl, [.sd_color]
 .sd_pop_loop:
     pop dx
     add dl, '0'
@@ -1452,12 +1461,14 @@ list_directory:
 
 .files_in_row    dw 0
 .size_digits     dw 0
-.sd_qhi        dw 0
+.sd_qhi          dw 0
+.sd_color        db COLOR_WHITE
 .dir_marker_str  db '<DIR>', 0
 .free_msg        db ' KB free', 0
 .kb_msg          db ' KB', 0
 .sep             db '   ', 0
-.freespace       dw 0
+.freespace_lo    dw 0
+.freespace_hi    dw 0
 
 cat_file:
     call print_newline
@@ -1642,10 +1653,13 @@ size_file:
 .filename_provided:
     call fs_get_file_size
     jc .failure
+    push dx
+    push bx
     mov si, .size_msg
     call print_string
-    mov ax, bx
-    call string_int_to_string
+    pop ax
+    pop dx
+    call string_int32_to_string
     mov si, ax
     call print_string_cyan
     mov si, .bytes_msg
@@ -2309,6 +2323,55 @@ bg_command:
 .bg_started_msg   db 'Background task started: id = ', 0
 .launch_fail_msg  db 'Failed to launch background task', 0
 
+dosver_command:
+    mov word si, [param_list]
+    call string_string_parse
+    test ax, ax
+    jz .show_status
+
+    mov si, ax
+    call parse_dos_version_str
+    jc .bad_version
+
+    mov [cfg_dos_version], ax
+    call save_system_cfg_file
+    jc .save_err
+
+    mov si, .set_ok_msg
+    call print_string_green
+    mov ax, [cfg_dos_version]
+    call dos_version_to_str
+    call print_string_green
+    call print_newline
+    jmp get_cmd
+
+.show_status:
+    mov ax, [cfg_dos_version]
+    call dos_version_to_str
+    call print_string_green
+    call print_newline
+    mov si, .usage_msg
+    call print_string
+    call print_newline
+    jmp get_cmd
+
+.bad_version:
+    mov si, .bad_ver_msg
+    call print_string_red
+    call print_newline
+    jmp get_cmd
+
+.save_err:
+    mov si, .save_err_msg
+    call print_string_red
+    call print_newline
+    jmp get_cmd
+
+.usage_msg      db 'Usage: dosver <3.30|5.00|6.00|6.22>', 0
+.set_ok_msg     db 'MS-DOS version set to ', 0
+.bad_ver_msg    db 'Invalid MS-DOS version. Supported: 3.30, 5.00, 6.00, 6.22', 0
+.save_err_msg   db 'Updated in memory, but failed to write SYSTEM.CFG', 0
+
 %INCLUDE "src/kernel/init.asm"                      ; x16-PRos initialisation
 %INCLUDE "src/kernel/log.asm"                       ; Log functions
 %INCLUDE "src/kernel/features/fs.asm"               ; FAT12 filesystem functions
@@ -2338,7 +2401,7 @@ bg_command:
 ; ===================== Data Section =====================
 section .data
 ; ------ Header ------
-header db 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xDB, 0xDB, ' ', 'x16 PRos v1.1', ' ', 0xDB, 0xDB, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0
+header db 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xDB, 0xDB, ' ', 'x16 PRos v1.2', ' ', 0xDB, 0xDB, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB2, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB1, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0xB0, 0
 
 ; ------ Help ------
 kshell_comands db 'HELP               - get list of commands', 10, 13
@@ -2361,7 +2424,8 @@ kshell_comands db 'HELP               - get list of commands', 10, 13
                db 'CD     <dir>       - change directory', 10, 13
                db 'MKDIR  <dir>       - create directory', 10, 13
                db 'DELDIR <dir>       - delete directory', 10, 13
-               db 'BG     <f>         - run *.PLE program in the background'
+               db 'BG     <f>         - run *.PLE program in the background', 10, 13
+               db 'DOSVER <ver>       - change MS-DOS version in comp. layer', 10 , 13 
                db 'EXIT               - exit to bootloader', 10, 13, 0
 
 ; ------ About OS ------
@@ -2374,7 +2438,7 @@ info db 10, 13
      db '  Support project:  DALink (https://dalink.to/PRoXdev)', 10, 13
      db '  Source code:      GitHub (https://github.com/PRoX2011/x16-PRos)', 10, 13
      db '  License:          MIT', 10, 13
-     db '  OS version:       1.1', 10, 13
+     db '  OS version:       1.2', 10, 13
      db 0
 
 version_msg db 'PRos Terminal v0.3', 10, 13, 0
@@ -2403,6 +2467,7 @@ deldir_string  db 'DELDIR', 0
 cd_string      db 'CD', 0
 terry_string   db 'TERRY', 0
 bg_string      db 'BG', 0
+dosver_string  db 'DOSVER', 0
 
 autocomplete_cmd_table:
     dw exit_string, help_string, info_string, cls_string
@@ -2410,7 +2475,7 @@ autocomplete_cmd_table:
     dw cat_string, del_string, copy_string, ren_string
     dw size_string, shut_string, reboot_string
     dw touch_string, write_string, view_string, mkdir_string
-    dw deldir_string
+    dw deldir_string, dosver_string
     dw bg_string
     dw 0
 
@@ -2601,13 +2666,15 @@ prompt_cfg_file      db 'PROMPT.CFG', 0
 autoexec_file        db 'AUTOEXEC.BIN', 0
 
 system_cfg_file      db 'SYSTEM.CFG', 0
-cfg_key_logo         db 'LOGO=', 0
-cfg_key_logo_stretch db 'LOGO_STRETCH=', 0
-cfg_key_sound        db 'START_SOUND=', 0
+cfg_key_logo         db 'LOGO', 0
+cfg_key_logo_stretch db 'LOGO_STRETCH', 0
+cfg_key_sound        db 'START_SOUND', 0
+cfg_key_dos_ver      db 'DOS_VERSION', 0
 default_logo_file    db 'LOGO.BMP', 0
 cfg_sound_enabled    db 1  ; 1 = True, 0 = False
 cfg_logo_enabled     db 1  ; 1 = True, 0 = False
 cfg_logo_stretch     db 0  ; 1 = Stretch, 0 = Centered
+cfg_dos_version      dw 0x1E03 ; AL=major(3), AH=minor(30)
 
 bin_dir_name         db 'BIN.DIR', 0
 conf_dir_name        db 'CONF.DIR', 0
@@ -2624,14 +2691,21 @@ mt                   db '', 10, 13, 0
 Sides                dw 2
 SecsPerTrack         dw 18
 
+fs_is_fat16          db 0
+fs_lba_ok            db 0
+fs_num_fats          db 2
+fs_part_lba_lo       dw 0
+fs_part_lba_hi       dw 0
 fs_fat_lba           dw 1
 fs_fat_secs          dw 9
 fs_root_lba          dw 19
-fs_root_secs         dw 14 
+fs_root_secs         dw 14
 fs_root_ents         dw 224
 fs_spc               dw 1
-fs_clus_base         dw 31
-fs_total_clus        dw 2847 
+fs_data_lba          dw 33
+fs_total_clus        dw 2847
+fs_total_secs_lo     dw 2880
+fs_total_secs_hi     dw 0
 bootdev              db 0
 current_disk         db 0 
 fmt_date             dw 1
@@ -2645,9 +2719,14 @@ sys_drive_char       db 'A'
 current_dir_cluster  dw 0
 saved_dir_cluster    dw 0
 
+KERNEL_DATA_SIZE equ ($ - $$)
+
+section .text
+KERNEL_TEXT_SIZE equ ($ - $$)
+
 section .bss
 ; ------ Buffers ------
-current_logo_file  resb 13
+current_logo_file  resb 32
 tmp_string         resb 15
 command            resb 32
 user               resb 32
@@ -2666,4 +2745,7 @@ temp_saved_cluster resw 1
 first_boot_buf     resb 8
 
 kernel_end:
-; kernel_end MUST stay below 0xA800
+KERNEL_TOTAL_END equ ((((KERNEL_TEXT_SIZE + 3) & ~3) + KERNEL_DATA_SIZE + 3) & ~3) + ($ - $$)
+%if KERNEL_TOTAL_END > DISK_BUFFER_OFF
+%error "kernel_end exceeds DISK_BUFFER_OFF"
+%endif

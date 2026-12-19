@@ -6,8 +6,8 @@ The x16-PRos operating system provides a set of interrupt-driven APIs for develo
 APIs are organized into three categories, each accessible via a specific interrupt:
 
 - **INT 0x21**: Output API for screen output and video mode initialization.
-- **INT 0x22**: File System API for managing files on a FAT12 file system.
-- **INT 0x23**: System API for memory allocation, PLE launch, cooperative multitasking, and mouse control.
+- **INT 0x22**: File System API for managing files on FAT12 and FAT16 file systems.
+- **INT 0x23**: System API for memory allocation, PLE launch, cooperative multitasking, mouse control, and system config.
 
 Each interrupt handler uses the `AH` register to specify the function code, with other registers used for input and
 output parameters as described below. Unless specified, all functions preserve registers not used for output and set the
@@ -123,6 +123,19 @@ mode (640x480, 16 colors).
     - The color is determined by the value set by function 0x07 (stored in `current_color`).
     - Handles newline characters (`0x0A`) by outputting carriage return (`0x0D`) followed by line feed (`0x0A`).
 
+### Function 0x09: Font control
+
+- **Description**: Switches the active 8x16 font.
+- **Input**:
+    - `AH` = 0x09
+    - `AL` = Subfunction:
+        - `0x00` - Restore BIOS ROM font
+        - `0x01` - Load the default built-in font
+        - `0x02` - Load font from a file (`DS:SI` = pointer to null-terminated filename)
+- **Output**: None
+- **Preserves**: All registers
+- **Error Handling**: No errors reported
+
 ### Function 0x0A: Get System Time
 
 - **Description**: Returns the current system time with timezone offset applied.
@@ -187,7 +200,7 @@ The following table lists the valid color codes for VGA mode 0x12 (16 colors):
 
 ## INT 0x22 - File System API
 
-The File System API provides functions for managing files on a FAT12 file system, typically on a 1.44 MB floppy disk. It
+The File System API provides functions for managing files on FAT12 and FAT16 file systems (floppies and hard disks up to 2 GiB). It
 uses interrupt `0x22` and handles file operations such as listing, loading, writing, and deleting files. The API assumes
 filenames are in 8.3 format (e.g., `FILENAME.EXT`) and converts them to uppercase internally.
 
@@ -477,8 +490,8 @@ INT 0x23 is where the "operating system" part of x16-PRos lives: a heap allocato
 the hooks for launching PLE programs and steering the cooperative scheduler, and a
 handful of mouse calls.
 
-The functions fall into three groups: memory (`0x00`–`0x05`), tasks and PLE
-(`0x10`–`0x19` plus `0x34`), and mouse (`0x20`–`0x26`).
+The functions fall into four groups: memory (`0x00`-`0x05`), tasks and PLE
+(`0x10`-`0x1A` plus `0x34`), mouse (`0x20`-`0x26`), and system config (`0x35`).
 
 ### Function 0x00: Get Version
 
@@ -585,7 +598,7 @@ often (`0x13`, `0x14`, `0x16`); a task that never yields will starve everything 
     - `AH` = 0x11
     - `DS:SI` = Pointer to a null-terminated 8.3 filename
 - **Output**:
-    - `AX` = Id of the new task (1..3) on success
+    - `AX` = Id of the new task (1..7) on success
     - `CF` = 1 if the program couldn't be loaded, the header is invalid, or no
       background slot is free (red diagnostic on load failure)
 
@@ -630,7 +643,7 @@ Tells you which scheduler slot you're running in.
 - **Input**:
     - `AH` = 0x15
 - **Output**:
-    - `AL` = Task id (0 = kernel context, 1..3 = user tasks)
+    - `AL` = Task id (0 = kernel context, 1..7 = user tasks)
     - `AH` = 0
 
 ### Function 0x16: Blocking Key Read with Yield
@@ -647,46 +660,62 @@ empty instead of spinning. Once a key shows up it's consumed and returned exactl
 
 ### Function 0x17: Query Task Slot
 
-Looks up the state, flags, and arena segment of a given slot - handy for a task
-manager or a `ps`-style listing.
+Looks up the state, flags, and arena segment of a given slot.
 
 - **Input**:
     - `AH` = 0x17
-    - `BL` = Task id (0..3)
+    - `BL` = Task id (0..7)
 - **Output**:
-    - `AL` = State: 0 = free, 1 = ready, 2 = running, 3 = sleeping
-    - `AH` = Flags: bit 0 = background, bit 7 = kernel slot
+    - `AL` = State: 0 = free, 1 = ready, 2 = running, 3 = sleeping, 4 = waiting, 5 = paused
+    - `AH` = Flags: bit 0 = background, bit 1 = paused, bit 7 = kernel slot
     - `CX` = Base segment of the task's arena (kernel `CS` for slot 0, 0 for a free slot)
     - `DL` = Parent task id, or `0xFF` when the task has no parent
     - `CF` = 1 if `BL` is out of range
 
 ### Function 0x18: Kill Task by Id
 
-Terminates another task by id, freeing its arena and releasing the slot. To end
-*yourself*, use `0x12` or `retf` instead - this call deliberately refuses to kill the kernel
-slot, the caller, or a slot that's already free.
+Terminates another task by id, freeing its arena and releasing the slot. A foreground
+parent waiting for the task is made ready again. To end *yourself*, use `0x12` or
+`retf` instead - this call deliberately refuses to kill the kernel slot, the caller,
+or a slot that's already free.
 
 - **Input**:
     - `AH` = 0x18
-    - `BL` = Task id (0..3)
+    - `BL` = Task id (0..7)
 - **Output**:
     - `CF` = 0 on success
-    - `CF` = 1 on failure (kernel slot, self, or a free slot)
+    - `CF` = 1 on failure (kernel slot, self, a free slot, or a bad id)
 
 ### Function 0x19: Get Task Name
 
-Copies a task's executable filename —-the one it was launched with - into a buffer
+Copies a task's executable filename (the one it was launched) with-into a buffer
 you supply. The name is written into your own data segment, NUL-terminated, and
 truncated to 15 characters plus the terminator, so the buffer needs to be at least
 16 bytes. Slot 0 reports back as `KERNEL`.
 
 - **Input**:
     - `AH` = 0x19
-    - `BL` = Task id (0..3)
+    - `BL` = Task id (0..7)
     - `DI` = Offset of the destination buffer in your `DS` (≥ 16 bytes)
 - **Output**:
     - Buffer at `DS:DI` filled with the NUL-terminated name
     - `CF` = 1 if `BL` is out of range
+
+### Function 0x1A: Pause or Resume Task by Id
+
+Pauses or resumes another task. A paused task keeps its memory, name, parent link,
+and underlying scheduler state, but is skipped when the scheduler picks the next
+task. Sleep deadlines continue to elapse while paused. Resuming makes the task
+eligible to run again in its previous state. The kernel slot, the caller, free slots,
+and bad ids are rejected.
+
+- **Input**:
+    - `AH` = 0x1A
+    - `AL` = 1 to pause, 0 to resume
+    - `BL` = Task id (0..7)
+- **Output**:
+    - `CF` = 0 on success
+    - `CF` = 1 on failure
 
 ### Function 0x20: Mouse Get State
 
@@ -771,10 +800,19 @@ Only the parent field is touched; state, flags and arena are left alone.
 
 - **Input**:
     - `AH` = 0x34
-    - `BL` = Task id to reparent (0..3)
+    - `BL` = Task id to reparent (0..7)
     - `BH` = New parent task id (`0xFF` for none)
 - **Output**:
     - `CF` = 1 if `BL` is out of range or names a free slot
+
+### Function 0x35: Reload System Config
+
+Re-reads `SYSTEM.CFG` from the root directory of the system drive and applies the updated kernel settings in memory.
+
+- **Input**:
+    - `AH` = 0x35
+- **Output**:
+    - `CF` = 0 (always succeeds; falls back to defaults if `SYSTEM.CFG` is missing)
 
 ---
 
@@ -783,4 +821,4 @@ Only the parent field is touched; state, flags and arena are left alone.
 The x16-PRos operating system and its API are licensed under the MIT License. See the LICENSE.TXT for details.
 
 **Author**: PRoX (https://github.com/PRoX2011)
-**Version**: 0.4, 0.5, 0.6, 0.7, 0.8, 0.9
+**Version**: 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2

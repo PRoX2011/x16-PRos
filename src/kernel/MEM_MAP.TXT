@@ -33,11 +33,13 @@ physical address = segment * 16 + offset
 
   Offset range           Size    Name / Description
   ---------------------------------------------------------------
-  0000 - kernel_end-1    <56 KiB    Kernel image (.text / .data / .bss)
-  E000 - FBFF             7 KiB     disk_buffer (DISK_BUFFER_SIZE = 0x1C00)
+  0000 - kernel_end-1    <61 KiB    Kernel image (.text / .data / .bss)
+  F400 - F5FF             512 B     disk_buffer (DISK_BUFFER_SIZE = 0x0200)
+  F600 - F9FF             1 KiB     FAT_CACHE_OFF (2-sector FAT12/FAT16 cache)
+  FA00 - FBFF             512 B     FS_STREAM_SECTOR (streaming I/O sector)
   FC00                     ---      KERNEL_WORK_END_OFF
 
-  kernel_end must be < 0xE000 (56 KiB max for kernel image).
+  kernel_end must be <= 0xF400 (61 KiB max for kernel image).
 
 
 ================================================================

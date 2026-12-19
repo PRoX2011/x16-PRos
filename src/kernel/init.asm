@@ -123,6 +123,7 @@ init_api:
 init_configs:
     call load_system_cfg
     call load_timezone_cfg
+    call load_env_cfg
 
     mov si, config_init_msg
     call log_okay
@@ -227,6 +228,8 @@ run_setup_wizard:
 
     mov word si, [param_list]
     call launch_bin_program
+    mov al, [current_drive_char]
+    mov [sys_drive_char], al
     ret
 
 .setup_failed:
@@ -489,301 +492,655 @@ load_system_cfg:
     pusha
 
     mov byte [cfg_sound_enabled], 1
+    mov byte [cfg_logo_enabled], 1
     mov byte [cfg_logo_stretch], 0
+    mov word [cfg_dos_version], 0x1E03
 
     mov si, default_logo_file
     mov di, current_logo_file
     call string_string_copy
 
+    call save_current_dir
+    mov al, [sys_drive_char]
+    call fs_change_drive_letter
+    mov byte [current_directory], 0
+    mov word [current_dir_cluster], 0
+
     mov ax, system_cfg_file
     mov cx, CFG_SCRATCH_OFF
     mov dx, CFG_SCRATCH_SEG
     call fs_load_huge_file
+    pushf
+    push ax
+    call restore_current_dir
+    pop ax
+    popf
     jc .done
 
-    mov cx, ax
-    push ds
-    mov ax, CFG_SCRATCH_SEG
-    mov ds, ax
-    mov si, CFG_SCRATCH_OFF
+    cmp ax, 4095
+    jbe .len_ok
+    mov ax, 4095
+.len_ok:
+    push es
+    mov bx, CFG_SCRATCH_SEG
+    mov es, bx
+    mov di, CFG_SCRATCH_OFF
+    add di, ax
+    mov byte [es:di], 0
+    pop es
+
     call parse_system_cfg_data
-    pop ds
 
 .done:
     popa
     ret
 
 parse_system_cfg_data:
+    mov word [.kv_handler], .apply_kv
+.parse:
     pusha
+    push ds
+    push es
 
-.scan_loop:
-    cmp cx, 0
-    jle .finish_parse
+    mov ax, KERNEL_DATA_SEG
+    mov es, ax
+    mov ax, CFG_SCRATCH_SEG
+    mov ds, ax
+    mov si, CFG_SCRATCH_OFF
+    cld
 
+.next_line:
     lodsb
-    dec cx
+    test al, al
+    jz .done
     cmp al, ' '
-    je .scan_loop
+    je .next_line
     cmp al, 9
-    je .scan_loop
+    je .next_line
     cmp al, 13
-    je .scan_loop
+    je .next_line
     cmp al, 10
-    je .scan_loop
-
+    je .next_line
     cmp al, '#'
-    je .skip_comment_line
+    je .skip_eol
 
     dec si
-    inc cx
-
-    push si
-    mov di, cfg_key_logo
-    call .check_keyword
-    jnc .found_logo
-    pop si
-
-    push si
-    mov di, cfg_key_logo_stretch
-    call .check_keyword
-    jnc .found_logo_stretch
-    pop si
-
-    push si
-    mov di, cfg_key_sound
-    call .check_keyword
-    jnc .found_sound
-    pop si
-
-    inc si
-    dec cx
-    jmp .scan_loop
-
-.skip_comment_line:
-    cmp cx, 0
-    jle .finish_parse
+    mov di, .key_buf
+    mov cx, 23
+.read_key:
     lodsb
-    dec cx
-    cmp al, 10
-    je .scan_loop
-    cmp al, 13
-    je .scan_loop
-    jmp .skip_comment_line
-
-.found_logo:
-    pop si
-    add si, 5
-    sub cx, 5
-
-.skip_logo_spaces:
-    cmp cx, 0
-    jle .finish_parse
-    lodsb
-    dec cx
+    test al, al
+    jz .done
+    cmp al, '='
+    je .key_eq
     cmp al, ' '
-    je .skip_logo_spaces
+    je .key_ws
     cmp al, 9
-    je .skip_logo_spaces
-
-    dec si
-    inc cx
-
-    push si
-    push cx
-    mov di, .false_str
-    call .check_keyword
-    pop cx
-    pop si
-    jnc .set_logo_false
-
-    mov di, current_logo_file
-.copy_logo_val:
-    cmp cx, 0
-    jle .logo_val_done
-    lodsb
-    dec cx
-    cmp al, 13          ; CR
-    je .logo_val_done
-    cmp al, 10          ; LF
-    je .logo_val_done
-    cmp al, 0
-    je .logo_val_done
-    cmp al, '#'         ; Comment
-    je .logo_val_done
-    cmp al, ' '         ; Space
-    je .check_logo_end
-    cmp al, 9           ; Tab
-    je .check_logo_end
-    stosb
-    jmp .copy_logo_val
-
-.check_logo_end:
-    cmp cx, 0
-    jle .logo_val_done
-    push si
-    lodsb
-    dec cx
+    je .key_ws
+    cmp al, 13
+    je .next_line
+    cmp al, 10
+    je .next_line
     cmp al, '#'
-    je .logo_val_done_pop
-    cmp al, 13
-    je .logo_val_done_pop
-    cmp al, 10
-    je .logo_val_done_pop
-    pop si
-    mov al, ' '
+    je .skip_eol
+    cmp al, 'a'
+    jb .key_store
+    cmp al, 'z'
+    ja .key_store
+    sub al, 32
+.key_store:
+    test cx, cx
+    jz .read_key
     stosb
-    jmp .copy_logo_val
-
-.logo_val_done_pop:
-    pop si
-.logo_val_done:
-    mov byte [cs:di], 0
-    mov byte [cs:cfg_logo_enabled], 1
-    jmp .scan_loop
-
-.set_logo_false:
-    add si, 5
-    sub cx, 5
-    mov byte [cs:cfg_logo_enabled], 0
-.skip_logo_line:
-    cmp cx, 0
-    jle .finish_parse
-    lodsb
     dec cx
-    cmp al, 10
-    je .scan_loop
-    cmp al, 13
-    je .scan_loop
-    jmp .skip_logo_line
+    jmp .read_key
 
-.found_logo_stretch:
-    pop si
-    add si, 13
-    sub cx, 13
-
-.skip_stretch_spaces:
-    cmp cx, 0
-    jle .finish_parse
+.key_ws:
     lodsb
-    dec cx
+    test al, al
+    jz .done
     cmp al, ' '
-    je .skip_stretch_spaces
+    je .key_ws
     cmp al, 9
-    je .skip_stretch_spaces
-
-    dec si
-    inc cx
-
-    lodsb
-    dec cx
-    cmp al, 'F'
-    je .set_stretch_false
-    cmp al, 'f'
-    je .set_stretch_false
-    cmp al, 'T'
-    je .set_stretch_true
-    cmp al, 't'
-    je .set_stretch_true
-
-    mov byte [cs:cfg_logo_stretch], 0
-    jmp .skip_stretch_line
-
-.set_stretch_false:
-    mov byte [cs:cfg_logo_stretch], 0
-    jmp .skip_stretch_line
-
-.set_stretch_true:
-    mov byte [cs:cfg_logo_stretch], 1
-
-.skip_stretch_line:
-    cmp cx, 0
-    jle .finish_parse
-    lodsb
-    dec cx
+    je .key_ws
+    cmp al, '='
+    je .key_eq
     cmp al, 10
-    je .scan_loop
+    je .next_line
     cmp al, 13
-    je .scan_loop
-    jmp .skip_stretch_line
+    je .next_line
+    jmp .skip_eol
 
-.found_sound:
-    pop si
-    add si, 12
-    sub cx, 12
+.key_eq:
+    mov byte [es:di], 0
 
-.skip_sound_spaces:
-    cmp cx, 0
-    jle .finish_parse
+.val_ws:
     lodsb
-    dec cx
+    test al, al
+    jz .val_empty
     cmp al, ' '
-    je .skip_sound_spaces
+    je .val_ws
     cmp al, 9
-    je .skip_sound_spaces
-
-    dec si
-    inc cx
-    lodsb
-    dec cx
-    cmp al, 'F'
-    je .set_sound_false
-    cmp al, 'f'
-    je .set_sound_false
-    cmp al, 'T'
-    je .set_sound_true
-    cmp al, 't'
-    je .set_sound_true
-
-    mov byte [cs:cfg_sound_enabled], 1
-    jmp .skip_sound_line
-
-.set_sound_false:
-    mov byte [cs:cfg_sound_enabled], 0
-    jmp .skip_sound_line
-
-.set_sound_true:
-    mov byte [cs:cfg_sound_enabled], 1
-
-.skip_sound_line:
-    cmp cx, 0
-    jle .finish_parse
-    lodsb
-    dec cx
-    cmp al, 10
-    je .scan_loop
+    je .val_ws
     cmp al, 13
-    je .scan_loop
-    jmp .skip_sound_line
+    je .val_empty
+    cmp al, 10
+    je .val_empty
+    cmp al, '#'
+    je .val_comment_empty
+    dec si
 
-.finish_parse:
+    mov di, .val_buf
+    mov cx, 63
+.read_val:
+    lodsb
+    test al, al
+    jz .val_eof
+    cmp al, 10
+    je .val_end
+    cmp al, 13
+    je .val_end
+    cmp al, '#'
+    je .val_comment
+    test cx, cx
+    jz .read_val
+    stosb
+    dec cx
+    jmp .read_val
+
+.val_comment_empty:
+    mov di, .val_buf
+.val_comment:
+    mov byte [es:di], 0
+.skip_after_val:
+    lodsb
+    test al, al
+    jz .val_eof_apply
+    cmp al, 10
+    je .val_apply
+    cmp al, 13
+    je .val_apply
+    jmp .skip_after_val
+
+.val_empty:
+    mov di, .val_buf
+    test al, al
+    jz .val_eof
+.val_end:
+    mov byte [es:di], 0
+    jmp .val_apply
+
+.val_eof:
+    mov byte [es:di], 0
+.val_eof_apply:
+    dec si
+
+.val_apply:
+    push ds
+    mov ax, KERNEL_DATA_SEG
+    mov ds, ax
+    mov di, .val_buf
+.trim_find:
+    cmp byte [di], 0
+    je .trim_back
+    inc di
+    jmp .trim_find
+.trim_back:
+    cmp di, .val_buf
+    jbe .trim_done
+    dec di
+    cmp byte [di], ' '
+    je .trim_cut
+    cmp byte [di], 9
+    je .trim_cut
+    jmp .trim_done
+.trim_cut:
+    mov byte [di], 0
+    jmp .trim_back
+.trim_done:
+    call word [.kv_handler]
+    pop ds
+    jmp .next_line
+
+.skip_eol:
+    lodsb
+    test al, al
+    jz .done
+    cmp al, 10
+    je .next_line
+    cmp al, 13
+    je .next_line
+    jmp .skip_eol
+
+.done:
+    pop es
+    pop ds
     popa
     ret
 
-.check_keyword:
+.apply_kv:
     push si
     push di
-.kw_loop:
-    mov al, [cs:di]
-    cmp al, 0
-    je .kw_match
-    mov ah, [si]
-    cmp ah, al
-    jne .kw_fail
-    inc si
-    inc di
-    jmp .kw_loop
-.kw_match:
+
+    mov si, .key_buf
+    mov di, cfg_key_logo
+    call string_string_compare
+    jc .do_logo
+
+    mov si, .key_buf
+    mov di, cfg_key_logo_stretch
+    call string_string_compare
+    jc .do_stretch
+
+    mov si, .key_buf
+    mov di, cfg_key_sound
+    call string_string_compare
+    jc .do_sound
+
+    mov si, .key_buf
+    mov di, cfg_key_dos_ver
+    call string_string_compare
+    jc .do_dos_ver
+    jmp .kv_done
+
+.do_logo:
+    cmp byte [.val_buf], 0
+    je .kv_done
+    mov si, .val_buf
+    call .parse_bool
+    jc .logo_path
+    test al, al
+    jnz .kv_done
+    mov byte [cfg_logo_enabled], 0
+    jmp .kv_done
+.logo_path:
+    mov si, .val_buf
+    mov di, current_logo_file
+    mov cx, 31
+.copy_logo:
+    lodsb
+    stosb
+    test al, al
+    jz .logo_copied
+    loop .copy_logo
+    mov byte [di], 0
+.logo_copied:
+    mov byte [cfg_logo_enabled], 1
+    jmp .kv_done
+
+.do_stretch:
+    mov si, .val_buf
+    call .parse_bool
+    jc .kv_done
+    mov [cfg_logo_stretch], al
+    jmp .kv_done
+
+.do_sound:
+    mov si, .val_buf
+    call .parse_bool
+    jc .kv_done
+    mov [cfg_sound_enabled], al
+    jmp .kv_done
+
+.do_dos_ver:
+    mov si, .val_buf
+    call parse_dos_version_str
+    jc .kv_done
+    mov [cfg_dos_version], ax
+
+.kv_done:
     pop di
     pop si
-    clc
     ret
-.kw_fail:
-    pop di
+
+.parse_bool:
+    push si
+    lodsb
+    cmp al, 'a'
+    jb .pb_chk
+    cmp al, 'z'
+    ja .pb_chk
+    sub al, 32
+.pb_chk:
+    cmp al, 'T'
+    je .pb_is_true
+    cmp al, '1'
+    je .pb_is_true
+    cmp al, 'Y'
+    je .pb_is_true
+    cmp al, 'F'
+    je .pb_is_false
+    cmp al, '0'
+    je .pb_is_false
+    cmp al, 'N'
+    je .pb_is_false
     pop si
     stc
     ret
+.pb_is_true:
+    pop si
+    mov al, 1
+    clc
+    ret
+.pb_is_false:
+    pop si
+    xor al, al
+    clc
+    ret
 
-.false_str db 'FALSE', 0
+.str_true   db 'TRUE', 0
+.str_false  db 'FALSE', 0
+.kv_handler dw 0
+.key_buf    times 24 db 0
+.val_buf    times 64 db 0
+
+; ========================================================================
+; LOAD_ENV_CFG - Load KEY=VALUE pairs from CONF.DIR/ENV.CFG into exe_env_strings
+; ========================================================================
+load_env_cfg:
+    pusha
+    push es
+
+    call save_current_dir
+    mov al, [sys_drive_char]
+    call fs_change_drive_letter
+    jc .restore
+    mov byte [current_directory], 0
+    mov word [current_dir_cluster], 0
+
+    mov ax, conf_dir_name
+    call fs_change_directory
+    jc .restore
+
+    mov ax, env_cfg_file
+    mov cx, CFG_SCRATCH_OFF
+    mov dx, CFG_SCRATCH_SEG
+    call fs_load_huge_file
+    pushf
+    push ax
+    call restore_current_dir
+    pop ax
+    popf
+    jc .missed
+
+    cmp ax, 4095
+    jbe .len_ok
+    mov ax, 4095
+.len_ok:
+    mov bx, CFG_SCRATCH_SEG
+    mov es, bx
+    mov di, CFG_SCRATCH_OFF
+    add di, ax
+    mov byte [es:di], 0
+
+    mov word [exe_env_strings_len], 0
+    mov byte [exe_env_from_cfg], 1
+    mov word [parse_system_cfg_data.kv_handler], .append_env_kv
+    call parse_system_cfg_data.parse
+
+    mov bx, [exe_env_strings_len]
+    mov byte [exe_env_strings + bx], 0
+    inc bx
+    cmp bx, 1
+    jne .store_len
+    mov byte [exe_env_strings + bx], 0
+    inc bx
+.store_len:
+    mov [exe_env_strings_len], bx
+    mov si, env_cfg_load_msg
+    call log_okay
+    jmp .done
+
+.restore:
+    call restore_current_dir
+.missed:
+    mov si, env_cfg_missed
+    call log_warn
+.done:
+    pop es
+    popa
+    ret
+
+.append_env_kv:
+    push ax
+    push bx
+    push cx
+    push si
+    push di
+    push es
+
+    cmp byte [parse_system_cfg_data.key_buf], 0
+    je .kv_skip
+    cmp byte [parse_system_cfg_data.val_buf], 0
+    je .kv_skip
+
+    mov ax, parse_system_cfg_data.key_buf
+    call string_string_length
+    mov bx, ax
+    mov ax, parse_system_cfg_data.val_buf
+    call string_string_length
+    add ax, bx
+    add ax, 2
+    mov cx, [exe_env_strings_len]
+    add ax, cx
+    cmp ax, EXE_ENV_MAX - 1
+    ja .kv_skip
+
+    push ds
+    pop es
+    mov di, exe_env_strings
+    add di, cx
+    cld
+
+    mov si, parse_system_cfg_data.key_buf
+    call .copy_str
+    mov al, '='
+    stosb
+    mov si, parse_system_cfg_data.val_buf
+    call .copy_str
+    xor al, al
+    stosb
+
+    sub di, exe_env_strings
+    mov [exe_env_strings_len], di
+
+.kv_skip:
+    pop es
+    pop di
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    ret
+
+.copy_str:
+    lodsb
+    test al, al
+    jz .cs_done
+    stosb
+    jmp .copy_str
+.cs_done:
+    ret
+
+; ========================================================================
+; PARSE_DOS_VERSION_STR - Validate and convert MS-DOS version string
+; IN : SI = NUL-terminated version string (DS = KERNEL_DATA_SEG)
+; OUT: AX = packed DOS version (AL = major, AH = minor), CF = 0 on match
+;      CF = 1 if version is not in the supported whitelist
+; ========================================================================
+parse_dos_version_str:
+    push bx
+    push di
+    mov bx, dos_version_table
+.scan:
+    cmp byte [bx], 0
+    je .not_found
+    mov di, bx
+    call string_string_compare
+    jc .found
+.skip_str:
+    cmp byte [bx], 0
+    je .next
+    inc bx
+    jmp .skip_str
+.next:
+    add bx, 3
+    jmp .scan
+.found:
+    cmp byte [bx], 0
+    je .load_ver
+    inc bx
+    jmp .found
+.load_ver:
+    mov ax, [bx + 1]
+    pop di
+    pop bx
+    clc
+    ret
+.not_found:
+    pop di
+    pop bx
+    stc
+    ret
+
+; ========================================================================
+; DOS_VERSION_TO_STR - Map packed DOS version word to canonical string
+; IN : AX = packed DOS version (AL = major, AH = minor)
+; OUT: SI = pointer to canonical string (e.g. "3.30")
+; ========================================================================
+dos_version_to_str:
+    push bx
+    mov bx, dos_version_table
+.scan:
+    cmp byte [bx], 0
+    je .fallback
+    mov si, bx
+.skip:
+    cmp byte [bx], 0
+    je .check
+    inc bx
+    jmp .skip
+.check:
+    cmp [bx + 1], ax
+    je .done
+    add bx, 3
+    jmp .scan
+.fallback:
+    mov si, dos_version_table
+.done:
+    pop bx
+    ret
+
+dos_version_table:
+    db '3.30', 0
+    dw 0x1E03
+    db '5.00', 0
+    dw 0x0005
+    db '6.00', 0
+    dw 0x0006
+    db '6.22', 0
+    dw 0x1606
+    db '3.3', 0
+    dw 0x1E03
+    db '5.0', 0
+    dw 0x0005
+    db '6.0', 0
+    dw 0x0006
+    db 0
+
+; ========================================================================
+; SAVE_SYSTEM_CFG_FILE - Rebuild and write SYSTEM.CFG
+; OUT: CF = 1 on write error
+; ========================================================================
+save_system_cfg_file:
+    pusha
+    push es
+    mov ax, CFG_SCRATCH_SEG
+    mov es, ax
+    mov di, CFG_SCRATCH_OFF
+    cld
+
+    mov si, .tpl_1
+    call .append
+    cmp byte [cfg_logo_enabled], 0
+    je .logo_off
+    mov si, current_logo_file
+    cmp byte [si], 0
+    jne .logo_put
+    mov si, default_logo_file
+    jmp .logo_put
+.logo_off:
+    mov si, parse_system_cfg_data.str_false
+.logo_put:
+    call .append
+    mov al, 10
+    stosb
+
+    mov si, .tpl_2
+    call .append
+    mov si, parse_system_cfg_data.str_false
+    cmp byte [cfg_logo_stretch], 0
+    je .str_put
+    mov si, parse_system_cfg_data.str_true
+.str_put:
+    call .append
+    mov al, 10
+    stosb
+
+    mov si, .tpl_3
+    call .append
+    mov si, parse_system_cfg_data.str_false
+    cmp byte [cfg_sound_enabled], 0
+    je .snd_put
+    mov si, parse_system_cfg_data.str_true
+.snd_put:
+    call .append
+    mov al, 10
+    stosb
+
+    mov si, .tpl_4
+    call .append
+    mov ax, [cfg_dos_version]
+    call dos_version_to_str
+    call .append
+    mov al, 10
+    stosb
+
+    mov bx, di
+    sub bx, CFG_SCRATCH_OFF
+
+    call save_current_dir
+    mov al, [sys_drive_char]
+    call fs_change_drive_letter
+    mov byte [current_directory], 0
+    mov word [current_dir_cluster], 0
+
+    mov ax, system_cfg_file
+    mov cx, CFG_SCRATCH_OFF
+    mov dx, CFG_SCRATCH_SEG
+    xor di, di
+    call fs_write_huge_file
+    pushf
+    call restore_current_dir
+    popf
+
+    pop es
+    popa
+    ret
+
+.append:
+    lodsb
+    test al, al
+    jz .ap_done
+    stosb
+    jmp .append
+.ap_done:
+    ret
+
+.tpl_1 db '# x16-PRos System Configuration', 10, 'LOGO=', 0
+.tpl_2 db 'LOGO_STRETCH=', 0
+.tpl_3 db 'START_SOUND=', 0
+.tpl_4 db 'DOS_VERSION=', 0
 
 ; Load and display Logo
 load_logo_and_display:
@@ -1115,6 +1472,7 @@ setup_exec_load_msg      db 'Loading SETUP.BIN', 0
 user_cfg_load_msg        db 'Loading USER.CFG', 0
 password_cfg_load_msg    db 'Loading PASSWORD.CFG', 0
 prompt_cfg_load_msg      db 'Loading PROMPT.CFG', 0
+env_cfg_load_msg         db 'Loading ENV.CFG', 0
 password_check_msg       db 'Password protection enabled', 0
 password_correct_msg     db 'Password verified', 0
 sound_play_msg           db 'Playing startup sound', 0
@@ -1127,11 +1485,13 @@ setup_failed_msg         db 'Failed to load SETUP.BIN', 0
 user_cfg_missed          db 'USER.CFG not found', 0
 pass_cfg_missed          db 'PASSWORD.CFG not found', 0
 prompt_cfg_missed        db 'PROMPT.CFG not found', 0
+env_cfg_missed           db 'ENV.CFG not found', 0
 logo_missed              db 'LOGO.BMP not found', 0
 user_cfg_size            dw 0
 prompt_cfg_size          dw 0
 password_cfg_size        dw 0
 
 xms_cfg_file             db 'XMS.CFG', 0
+env_cfg_file             db 'ENV.CFG', 0
 xms_ple_file             db 'XMS.PLE', 0
 xms_load_arg             db 'LOAD', 0

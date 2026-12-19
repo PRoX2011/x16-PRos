@@ -11,7 +11,8 @@
 section .text
 
 ENTRY_SIZE      equ 18
-MENU_ITEMS      equ 8
+MENU_ITEMS      equ 9
+DOSVER_COUNT    equ 4
 
 MAX_USER_LEN    equ 16
 MAX_PROMPT_LEN  equ 32
@@ -149,6 +150,7 @@ action_table:
     dw act_sound
     dw act_theme
     dw act_font
+    dw act_dosver
 
 ; ==================================================================
 ; act_username -- popup TUI dialog for USER.CFG
@@ -414,6 +416,54 @@ act_font:
     ret
 
 ; ==================================================================
+; act_dosver -- MS-DOS version selector
+; ==================================================================
+act_dosver:
+    movzx ax, byte [dos_ver_idx]
+    mov [sel_idx], ax
+    mov word [sel_top], 0
+
+    mov si, hdr_dosver
+    call sel_draw_frame
+    call sel_draw_dosver_list
+
+.dv_loop:
+    call tui_wait_for_key
+    cmp al, 27
+    je .dv_cancel
+    cmp al, 13
+    je .dv_save
+    cmp ah, 0x48
+    je .dv_up
+    cmp ah, 0x50
+    je .dv_dn
+    jmp .dv_loop
+
+.dv_up:
+    cmp word [sel_idx], 0
+    je .dv_loop
+    dec word [sel_idx]
+    call sel_draw_dosver_list
+    jmp .dv_loop
+
+.dv_dn:
+    mov ax, [sel_idx]
+    inc ax
+    cmp ax, DOSVER_COUNT
+    jge .dv_loop
+    mov [sel_idx], ax
+    call sel_draw_dosver_list
+    jmp .dv_loop
+
+.dv_save:
+    mov ax, [sel_idx]
+    mov [dos_ver_idx], al
+    call save_system_cfg
+
+.dv_cancel:
+    ret
+
+; ==================================================================
 ; run_program -- Trampoline-based launch of a sibling .BIN
 ; IN: SI = filename string ptr
 ; ==================================================================
@@ -607,6 +657,15 @@ save_system_cfg:
     mov al, 10
     stosb
 
+    mov si, sys_tpl_4
+    call append_str
+    movzx bx, byte [dos_ver_idx]
+    shl bx, 1
+    mov si, [dosver_strs + bx]
+    call append_str
+    mov al, 10
+    stosb
+
     xor al, al
     stosb
 
@@ -614,6 +673,9 @@ save_system_cfg:
     mov bx, write_buf
     xor dx, dx                  ; root directory
     call write_cfg
+
+    mov ah, 0x35
+    int 0x23
 
     popa
     ret
@@ -805,6 +867,19 @@ parse_system_cfg:
 .mn_no:
     pop si
 
+    push si
+    mov di, key_dosver
+    call match_key
+    jc .md_no
+    pop ax
+    mov di, edit_buf
+    mov cx, 15
+    call copy_value
+    call match_dosver_idx
+    jmp .skip_line
+.md_no:
+    pop si
+
 .skip_line:
     mov al, [si]
     cmp al, 0
@@ -877,6 +952,35 @@ read_bool:
     ret
 .true:
     mov al, 1
+    ret
+
+match_dosver_idx:
+    pusha
+    xor cx, cx
+.loop:
+    cmp cx, DOSVER_COUNT
+    jae .done
+    mov bx, cx
+    shl bx, 1
+    mov si, edit_buf
+    mov di, [dosver_strs + bx]
+.cmp:
+    mov al, [si]
+    mov ah, [di]
+    cmp al, ah
+    jne .next
+    test al, al
+    jz .hit
+    inc si
+    inc di
+    jmp .cmp
+.next:
+    inc cx
+    jmp .loop
+.hit:
+    mov [dos_ver_idx], cl
+.done:
+    popa
     ret
 
 strip_eol:
@@ -1251,10 +1355,17 @@ draw_value_passive:
     call bool_to_str
     jmp .show_str
 .not_sn:
+    cmp ax, 7
+    jne .not_fn
     mov si, font_name
     cmp byte [si], 0
     jne .show_str
     mov si, str_empty
+    jmp .show_str
+.not_fn:
+    movzx bx, byte [dos_ver_idx]
+    shl bx, 1
+    mov si, [dosver_labels + bx]
 
 .show_str:
     mov cl, VALUE_COL
@@ -1371,6 +1482,74 @@ sel_draw_bool_list:
 .lbl_false:
     mov si, str_FALSE
 .show:
+    mov cl, SEL_LIST_COL + 2
+    mov ch, [.row]
+    mov bl, [.attr]
+    call font_print_string
+
+    inc word [.idx]
+    jmp .loop
+
+.done:
+    popa
+    ret
+
+.idx  dw 0
+.row  db 0
+.attr db 0
+
+; ==================================================================
+; sel_draw_dosver_list -- Draw MS-DOS versions list
+; ==================================================================
+sel_draw_dosver_list:
+    pusha
+
+    mov al, 0x00
+    mov cl, INFO_COL - 1
+    mov ch, SEL_LIST_ROW
+    mov dl, 80 - INFO_COL + 1
+    mov dh, SEL_VIS_LINES
+    call font_fill_rect
+
+    mov word [.idx], 0
+.loop:
+    mov ax, [.idx]
+    cmp ax, DOSVER_COUNT
+    jge .done
+
+    mov al, [.idx]
+    add al, SEL_LIST_ROW
+    mov [.row], al
+
+    mov bx, [.idx]
+    cmp bx, [sel_idx]
+    jne .normal
+    mov byte [.attr], ATTR_HIGHLIGHT
+    jmp .draw_bg
+.normal:
+    mov byte [.attr], ATTR_NORMAL
+
+.draw_bg:
+    mov al, [.attr]
+    shr al, 4
+    mov cl, INFO_COL
+    mov ch, [.row]
+    mov dl, SEL_LIST_W
+    mov dh, 1
+    call font_fill_rect
+
+    mov bx, [.idx]
+    cmp bx, [sel_idx]
+    jne .no_arrow
+    mov al, 0x10
+    mov cl, SEL_LIST_COL
+    mov ch, [.row]
+    mov bl, [.attr]
+    call font_put_char
+.no_arrow:
+    mov bx, [.idx]
+    shl bx, 1
+    mov si, [dosver_labels + bx]
     mov cl, SEL_LIST_COL + 2
     mov ch, [.row]
     mov bl, [.attr]
@@ -1610,6 +1789,7 @@ menu_items:
     dw mi_sound
     dw mi_theme
     dw mi_font
+    dw mi_dosver
 
 mi_user      db ' USERNAME', 0
 mi_tz        db ' TIMEZONE', 0
@@ -1619,6 +1799,7 @@ mi_stretch   db ' BOOT LOGO STRETCH', 0
 mi_sound     db ' STARTUP SOUND', 0
 mi_theme     db ' THEME', 0
 mi_font      db ' FONT', 0
+mi_dosver    db ' MS-DOS VERSION', 0
 
 info_titles:
     dw it_user
@@ -1629,6 +1810,7 @@ info_titles:
     dw it_sound
     dw it_theme
     dw it_font
+    dw it_dosver
 
 it_user      db 'USERNAME', 0
 it_tz        db 'TIMEZONE', 0
@@ -1638,6 +1820,7 @@ it_stretch   db 'BOOT LOGO STRETCH', 0
 it_sound     db 'STARTUP SOUND', 0
 it_theme     db 'THEME', 0
 it_font      db 'FONT', 0
+it_dosver    db 'MS-DOS VERSION', 0
 
 info_descrs:
     dw id_user
@@ -1648,6 +1831,7 @@ info_descrs:
     dw id_sound
     dw id_theme
     dw id_font
+    dw id_dosver
 
 id_user     db 'Username. It`s just username.',   0
 id_tz       db 'UTC time zone offset',  0
@@ -1657,6 +1841,7 @@ id_stretch  db 'Fit logo to full screen', 0
 id_sound    db 'Play startup sound on boot',       0
 id_theme    db 'System theme', 0
 id_font     db 'Current font',  0
+id_dosver   db 'MS-DOS version in compatibility layer', 0
 
 info_cfg_files:
     dw cf_user
@@ -1667,6 +1852,7 @@ info_cfg_files:
     dw cf_logo
     dw cf_theme
     dw cf_font
+    dw cf_logo
 
 cf_user    db 'CONF.DIR/USER.CFG',     0
 cf_tz      db 'CONF.DIR/TIMEZONE.CFG', 0
@@ -1692,6 +1878,8 @@ icon_table:
     dw ic_lbl_thm
     db 0x3F, 0x3E, 'A',  0xF0, 'a',  0
     dw ic_lbl_fnt
+    db 0x2F, 0x2E, 'D',  0xF0, 'S',  0
+    dw ic_lbl_dos
 
 ic_lbl_user db 'USER',    0
 ic_lbl_tz   db 'TIME',    0
@@ -1701,6 +1889,7 @@ ic_lbl_str  db 'STR',     0
 ic_lbl_snd  db 'SND',     0
 ic_lbl_thm  db 'THM',     0
 ic_lbl_fnt  db 'FNT',     0
+ic_lbl_dos  db 'DOS',     0
 
 lbl_current      db 'Current value:', 0
 lbl_config       db 'Config: ', 0
@@ -1710,6 +1899,21 @@ sel_hint_ud       db ' ', 24, '/', 25, ' change   Enter save   Esc cancel', 0
 hdr_tz           db 'Select timezone (hours from UTC):', 0
 hdr_stretch      db 'Stretch boot logo to full screen?', 0
 hdr_sound        db 'Play startup sound on boot?',       0
+hdr_dosver       db 'Select MS-DOS version in comp. layer:', 0
+
+dosver_strs:
+    dw dv_330, dv_500, dv_600, dv_622
+dv_330           db '3.30', 0
+dv_500           db '5.00', 0
+dv_600           db '6.00', 0
+dv_622           db '6.22', 0
+
+dosver_labels:
+    dw dvl_330, dvl_500, dvl_600, dvl_622
+dvl_330          db '3.30 (Default)', 0
+dvl_500          db '5.00 (MS-DOS 5.0)', 0
+dvl_600          db '6.00 (MS-DOS 6.0)', 0
+dvl_622          db '6.22 (MS-DOS 6.22)', 0
 
 prompt_username  db 'Enter username:',           0
 prompt_prompt    db 'Enter shell prompt:',       0
@@ -1723,6 +1927,7 @@ str_empty        db '<not set>', 0
 key_logo         db 'LOGO=', 0
 key_stretch      db 'LOGO_STRETCH=', 0
 key_sound        db 'START_SOUND=', 0
+key_dosver       db 'DOS_VERSION=', 0
 
 sys_tpl_1        db '# x16-PRos System Configuration', 10
                  db '# This file controls startup settings', 10, 10
@@ -1736,6 +1941,10 @@ sys_tpl_2        db 10, '# Stretch logo to full screen (320x200)', 10
 sys_tpl_3        db 10, '# Startup sound enabled/disabled', 10
                  db '# Valid values: TRUE, FALSE', 10
                  db 'START_SOUND=', 0
+sys_tpl_4        db 10, '# Reported MS-DOS version for compatibility layer', 10
+                 db '# Valid values: 3.30, 5.00, 6.00, 6.22', 10
+                 db '# Default: 3.30', 10
+                 db 'DOS_VERSION=', 0
 
 default_logo_file db 'BMP/LOGO.BMP', 0
 
@@ -1759,6 +1968,7 @@ sel_idx          dw 0
 sel_top          dw 0
 logo_stretch     db 0
 start_sound      db 0
+dos_ver_idx      db 0
 
 username         times MAX_USER_LEN + 1   db 0
 promptstr        times MAX_PROMPT_LEN + 1 db 0

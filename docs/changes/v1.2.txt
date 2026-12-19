@@ -1,0 +1,97 @@
+----------------------- Key changes x16-PRos v1.2 ----------------------
+
+This is the last release of x16-PRos this year (bye bye 2026). 
+Most of the work went into FAT16 support and MS-DOS compatibility 
+x16-PRos can now run QUAKE, GTA 1, NES emulators, and even complete the
+Windows 95 installer. On top of that, GUI got a big batch of
+upgrades: image wallpapers, a taskbar with window minimizing, new apps,
+and redesigned icons.
+                                        -- PRoX
+
+=======================================================================================
+
+1. FAT16 file system
+1) Full FAT16 read, write, and streaming support
+2) New FAT16 bootloader (BOOT16.BIN)
+3) FAT12 / FAT16 selection in SETUP when installing the system
+
+=======================================================================================
+
+2. MS-DOS compatibility
+1) XMS driver (XMS.PLE) upgraded to XMS 3.0
+   - Now supports more than 64 MiB of extended memory
+2) Larger EXE`s loader
+3) Configurable version for MS-DOS compatibility
+   - DOS_VERSION setting in SYSTEM.CFG, DOSVER shell command, and selector
+     in SETTINGS.BIN
+4) Environment variables for MS-DOS compatibility
+   - Loaded from CONF.DIR/ENV.CFG
+5) Upgraded DPB, CDS, and SFT structures to DOS 4.0-6.22
+6) New and improved MS-DOS calls
+   - TSR (0x31), file commit (0x68), extended open (0x6C), disk write (INT 0x26)
+   - Boot drive and DOS version queries (0x3305 / 0x3306), IOCTL track read/write (0x440D)
+   - EXEC overlay loader (0x4B03), better EXEC environment/command tail/FCB/stack handling
+   - Top-down DOS file buffer allocation and support for DJGPP EXEs
+7) Now runs
+   - QUAKE
+   - GTA 1
+   - NES emulator (NESticle)
+   - Windows 95 installer
+
+=======================================================================================
+
+3. GUI v0.2
+1) Taskbar and window minimizing
+   - Minimize button added to window titlebars; minimized programs keep running
+     in the background
+   - Minimized windows appear as buttons in the top task bar
+2) Image wallpapers (*.PCX)
+   - Added support for using *.PCX images as wallpaper in GUI
+   - Added FIELD.PCX and MOON.PCX wallpapers (all photos taken by me btw)
+   - Image / Pattern wallpaper selector in SETTINGS.PLE and sparkle menu
+   - New img2pcx converter script
+3) Performance optimization
+   - Added VRAM desktop background cache - redrawing with multiple windows is
+     SO MUCH faster now
+4) Redesigned desktop icons
+   - Redrew calc, clock, eyes, hello, info, notepad, settings, and taskman
+     icons
+5) New windowed programs
+   - TASKMAN.PLE - task manager with memory usage bar, pause/resume, and kill functions
+   - INFO.PLE    - just text labels for now, will be useful in a future
+6) New GUI elements for programs (in surf.inc)
+   - Text headings
+   - Progress / memory bar (surf_bar)
+   - Message dialog (surf_okay_dialog)
+   - Dynamic window sizing
+
+=======================================================================================
+
+4. System API and other changes
+1) New INT 0x23 system calls
+   - Task pause/resume
+   - AH = 0x35: reload SYSTEM.CFG
+2) New rounded system font (ROUND.FNT)
+3) Updated essential and minimal program package lists in SETUP
+4) Updated CREDITS.BIN with new sponsors
+5) Updated CONTRIBUTING.md rules
+6) Replaced doom8088 on HDD.img with the original shareware DOOM
+
+=======================================================================================
+
+5. Bug fixes
+1) Relative parent paths ('..', like ..\file) now work in fs_change_directory
+2) Fixed copying deeply nested directories during SETUP installation
+3) FAT12 subdirectories can now grow across clusters
+4) Added INT 0x13 retries and fixed real-hardware disk geometry/drive handling
+5) Buffered extended keys in INT 0x21 (MS-DOS compat.)
+6) Fixed file truncate/extend cluster allocation and zero-filling on sparse writes
+7) Fixed CHDIR 12-char paths, MKDIR/RMDIR error codes, date/time validation,
+   and PS/2 mouse queries
+8) Fixed SIZE command always showing 15 bytes; now displays full 32-bit
+   file sizes (thanks to TheRealPchol)
+9) PS.BIN and KILL.BIN now support all 8 task slots instead of only the first 4
+
+=======================================================================================
+
+Copyright (C) 2024-2026 PRoX2011

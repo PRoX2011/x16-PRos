@@ -1334,6 +1334,52 @@ string_int_to_string:
 .t times 7 db 0
 
 ; =======================================================================
+; STRING_INT32_TO_STRING - Converts 32-bit integer to decimal string
+; IN  : DX:AX = integer value
+; OUT : AX = pointer to converted string (static buffer)
+; =======================================================================
+string_int32_to_string:
+    pusha
+    xor cx, cx
+    mov di, .t
+
+.push:
+    mov bx, ax
+    or bx, dx
+    jz .check_zero
+    mov bx, 10
+    push ax
+    mov ax, dx
+    xor dx, dx
+    div bx
+    mov [.qhi], ax
+    pop ax
+    div bx
+    push dx
+    mov dx, [.qhi]
+    inc cx
+    jmp .push
+.check_zero:
+    test cx, cx
+    jnz .pop
+    push dx
+    inc cx
+.pop:
+    pop dx
+    add dl, '0'
+    mov [di], dl
+    inc di
+    dec cx
+    jnz .pop
+    mov byte [di], 0
+    popa
+    mov ax, .t
+    ret
+
+.qhi dw 0
+.t times 11 db 0
+
+; =======================================================================
 ; STRING_TO_INT - Converts decimal string to integer
 ; IN  : SI = pointer to decimal string
 ; OUT : AX = integer value (-1 if invalid)

@@ -38,9 +38,12 @@ publish_window:
     mov bx, ax
     mov bl, [w_task + bx]
     mov [.task], bl
-    mov al, [.slot]
+    mov bl, [.task]
     xor ah, ah
+    mov al, [.slot]
     mov si, ax
+    cmp byte [w_min + si], 0
+    jne .pub_min
     add si, si
     mov cx, [w_x + si]
     inc cx
@@ -50,9 +53,11 @@ publish_window:
     sub di, WIN_TBAR + 1
     mov si, [w_w + si]
     sub si, 2
-    mov bl, [.task]
     call wm_set_window
-
+    jmp .pub_clips
+.pub_min:
+    call wm_set_minimized
+.pub_clips:
     mov al, [.slot]
     call publish_clips
     popa
@@ -154,12 +159,23 @@ clip_build:
     xor ah, ah
     mov dx, ax
     mov bx, ax
+    cmp byte [w_min + bx], 0
+    je .scan
+    xor cx, cx
+    xor dx, dx
+    mov si, 640
+    mov di, 480
+    call clip_add_rect
+    popa
+    ret
 .scan:
     inc bx
     cmp bx, MAX_WIN
     jae .overlays
     cmp byte [w_open + bx], 0
     je .scan
+    cmp byte [w_min + bx], 0
+    jne .scan
     mov ax, dx
     call clip_overlaps
     jnc .scan
@@ -351,6 +367,8 @@ win_at:
     mov bx, cx
     cmp byte [w_open + bx], 0
     je .wa_loop
+    cmp byte [w_min + bx], 0
+    jne .wa_loop
     mov al, cl
     call set_ctx_win
     mov ax, [mx]
@@ -361,6 +379,10 @@ win_at:
     mov bx, [my]
     call win_hit_max
     jc .wa_max
+    mov ax, [mx]
+    mov bx, [my]
+    call win_hit_min
+    jc .wa_min
     mov ax, [mx]
     mov bx, [my]
     call win_hit_title
@@ -398,6 +420,10 @@ win_at:
 .wa_max:
     mov [hit_slot], cl
     mov byte [hit_kind], 4
+    jmp .wa_done
+.wa_min:
+    mov [hit_slot], cl
+    mov byte [hit_kind], 6
     jmp .wa_done
 .wa_resize:
     mov [hit_slot], cl
@@ -440,7 +466,6 @@ full_repaint:
     call draw_desktop_bg
     call font_init
     call draw_menubar
-    call draw_desktop_icons
     xor cx, cx
 .fw:
     cmp cx, MAX_WIN
@@ -448,6 +473,8 @@ full_repaint:
     mov bx, cx
     cmp byte [w_open + bx], 0
     je .skip
+    cmp byte [w_min + bx], 0
+    jne .skip
     mov al, cl
     call set_ctx_win
     mov bx, cx
@@ -471,74 +498,6 @@ full_repaint:
     int 0x23
     ret
 
-draw_desktop_bg:
-    pusha
-    push es
-    cld
-    mov ax, 0xA000
-    mov es, ax
-    mov dx, 0x3CE
-    mov al, 0x01
-    out dx, al
-    inc dx
-    xor al, al
-    out dx, al
-    dec dx
-    mov al, 0x03
-    out dx, al
-    inc dx
-    xor al, al
-    out dx, al
-    dec dx
-    mov al, 0x05
-    out dx, al
-    inc dx
-    xor al, al
-    out dx, al
-    dec dx
-    mov al, 0x08
-    out dx, al
-    inc dx
-    mov al, 0xFF
-    out dx, al
-    mov dx, 0x3C4
-    mov al, 0x02
-    out dx, al
-    inc dx
-    mov al, 0x0F
-    out dx, al
-
-    mov bp, MENUBAR_H
-.row:
-    cmp bp, 480
-    jae .done
-    mov ax, bp
-    mov bx, 80
-    mul bx
-    mov di, ax
-
-    mov bx, bp
-    and bx, 7
-    mov al, [bg_pattern + bx]
-    mov cx, 80
-    rep stosb
-
-    inc bp
-    jmp .row
-.done:
-    pop es
-    popa
-    ret
-
-cycle_wallpaper:
-    inc byte [bg_style]
-    cmp byte [bg_style], BG_STYLE_COUNT
-    jb .done
-    mov byte [bg_style], 0
-.done:
-    call apply_wallpaper
-    ret
-
 draw_outline:
     push ax
     mov byte [gfx_xor], 1
@@ -551,6 +510,234 @@ draw_outline:
     mov byte [gfx_xor], 0
     pop ax
     ret
+
+%define ZOOM_FRAMES     10
+%define ZOOM_STEP_PIT   19091
+%define ZOOM_WRAP_REM   8263
+%define ZOOM_BDA_MAX    5
+
+; ========================================================================
+; ZOOM_RECT - i think this is pretty clear what does this function do
+; IN  : [zoom_src..+6] = src x, y, w, h
+;       [zoom_dst..+6] = dst x, y, w, h
+; OUT : nothing (all registers preserved)
+; ========================================================================
+zoom_rect:
+    pusha
+    push es
+    call gfx_clip_reset
+
+    mov ax, 0x0040
+    mov es, ax
+    mov ax, [es:0x006C]
+    mov [.bda0], ax
+
+    in al, 0x61
+    mov [.p61], al
+    and al, 0xFC
+    mov bl, al
+    out 0x61, al
+    mov al, 0xB4
+    out 0x43, al
+    xor al, al
+    out 0x42, al
+    out 0x42, al
+    mov al, bl
+    or al, 0x01
+    out 0x61, al
+    in al, 0x61
+    in al, 0x61
+    call .read_pit2
+    mov [.prev_pit], ax
+
+    mov word [.acc], 0
+    mov word [.step], 0
+    mov byte [.mask], 0
+
+.frame_loop:
+    mov bx, [.step]
+    cmp bx, ZOOM_FRAMES
+    jae .cleanup
+    mov al, [zoom_masks + bx]
+    call .apply_mask
+
+    mov cx, [.step]
+.wait:
+    call .read_pit2
+    mov dx, [.prev_pit]
+    sub dx, ax
+    mov [.prev_pit], ax
+    add [.acc], dx
+    jnc .chk_acc
+    add word [.step], 3
+    add word [.acc], ZOOM_WRAP_REM
+.chk_acc:
+    cmp word [.acc], ZOOM_STEP_PIT
+    jb .chk_done
+    sub word [.acc], ZOOM_STEP_PIT
+    inc word [.step]
+    jmp .chk_acc
+.chk_done:
+    cmp word [.step], cx
+    jne .frame_loop
+
+    mov ax, [es:0x006C]
+    sub ax, [.bda0]
+    cmp ax, ZOOM_BDA_MAX
+    jb .wait
+
+.cleanup:
+    xor al, al
+    call .apply_mask
+
+    mov al, [.p61]
+    out 0x61, al
+    pop es
+    popa
+    ret
+
+.read_pit2:
+    pushf
+    cli
+    mov al, 0x80
+    out 0x43, al
+    in al, 0x42
+    mov ah, al
+    in al, 0x42
+    xchg al, ah
+    popf
+    ret
+
+.apply_mask:
+    pusha
+    mov bl, al
+    xor al, [.mask]
+    mov [.mask], bl
+    xor si, si
+.am_bit:
+    test al, al
+    jz .am_done
+    shr al, 1
+    jnc .am_next
+    call .xor_step
+.am_next:
+    inc si
+    jmp .am_bit
+.am_done:
+    popa
+    ret
+
+.xor_step:
+    pusha
+    mov bl, [zoom_curve + si]
+    xor bh, bh
+    xor si, si
+.l4:
+    mov ax, [zoom_dst + si]
+    sub ax, [zoom_src + si]
+    imul bx
+    mov cl, 5
+    sar ax, cl
+    add ax, [zoom_src + si]
+    mov [.r + si], ax
+    add si, 2
+    cmp si, 8
+    jb .l4
+
+    mov byte [gfx_xor], 1
+    mov cx, [.r + 0]
+    mov bx, cx
+    add bx, [.r + 4]
+    dec bx
+    mov dx, [.r + 2]
+    mov al, 15
+    call gfx_hline
+    mov dx, [.r + 2]
+    add dx, [.r + 6]
+    dec dx
+    mov al, 15
+    call gfx_hline
+    mov byte [gfx_xor], 0
+
+    mov si, [.r + 6]
+    sub si, 2
+    jle .xs_done
+    mov dx, [.r + 2]
+    inc dx
+    mov cx, [.r + 0]
+    call .vline_xor
+    mov cx, [.r + 0]
+    add cx, [.r + 4]
+    dec cx
+    call .vline_xor
+.xs_done:
+    popa
+    ret
+
+.vline_xor:
+    pusha
+    push es
+    pushf
+    cli
+    mov ax, 0xA000
+    mov es, ax
+    mov ax, dx
+    mov bx, 80
+    mul bx
+    mov bx, cx
+    and cl, 7
+    shr bx, 3
+    add ax, bx
+    mov di, ax
+    mov bh, 0x80
+    shr bh, cl
+
+    mov dx, 0x3CE
+    mov ax, 0x0F00
+    out dx, ax
+    mov ax, 0x0F01
+    out dx, ax
+    mov ax, 0x1803
+    out dx, ax
+    mov ax, 0x0005
+    out dx, ax
+    mov al, 0x08
+    mov ah, bh
+    out dx, ax
+    mov dx, 0x3C4
+    mov ax, 0x0F02
+    out dx, ax
+
+    mov cx, si
+.vl:
+    mov al, [es:di]
+    mov [es:di], al
+    add di, 80
+    loop .vl
+
+    mov dx, 0x3CE
+    mov ax, 0x0003
+    out dx, ax
+    mov ax, 0xFF08
+    out dx, ax
+    call gfx_reset_sr
+    popf
+    pop es
+    popa
+    ret
+
+.bda0     dw 0
+.prev_pit dw 0
+.acc      dw 0
+.step     dw 0
+.r        times 4 dw 0
+.p61      db 0
+.mask     db 0
+
+zoom_src   times 4 dw 0
+zoom_dst   times 4 dw 0
+zoom_curve db 0, 7, 13, 19, 24, 28, 30, 32
+zoom_masks db 0x01, 0x03, 0x07, 0x0E, 0x1C, 0x38, 0x70, 0xE0, 0xC0, 0x80
 
 clamp_wx:
     push bx

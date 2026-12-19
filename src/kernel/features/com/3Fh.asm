@@ -95,13 +95,15 @@ com_3Fh:
     je .eof
 
     push ax
-    xor ah, ah
-    int 0x16
+    call dos_kbd_read
+    test al, al
+    jz .stdin_no_echo
     mov ah, 0x0E
     mov bl, 0x0F
     push ax
     int 0x10
     pop ax
+.stdin_no_echo:
     mov es, [cs:dosf_caller_ds]
     mov di, [cs:dosf_caller_dx]
     mov [es:di], al

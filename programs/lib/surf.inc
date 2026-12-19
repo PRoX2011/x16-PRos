@@ -9,13 +9,15 @@
 %define SURF_INC
 
 %include "wm.inc"
+%include "pcx.inc"
 
 SURF_CLIP_MAX equ GFX_CLIP_MAX
 SURF_NO_RUN   equ 0xFFFF
 
-surf_windowed db 0
-surf_close    db 0
-surf_dirty    db 0
+surf_windowed  db 0
+surf_close     db 0
+surf_dirty     db 0
+surf_minimized db 0
 surf_ox       dw 0
 surf_oy       dw 0
 surf_w        dw 640
@@ -28,6 +30,22 @@ surf_clipn    dw 0
 surf_keys     db 0
 surf_mouse_on db 0
 surf_key      dw 0
+
+surf_req_w       dw 0
+surf_req_h       dw 0
+surf_req_pending db 0
+
+; ========================================================================
+; surf_request_size - ask for a new window size
+; IN:  CX = requested width
+;      DX = requested height
+; OUT: nothing
+; ========================================================================
+surf_request_size:
+    mov [surf_req_w], cx
+    mov [surf_req_h], dx
+    mov byte [surf_req_pending], 1
+    ret
 
 ; ========================================================================
 ; surf_sync - query the WM for this task's window and update the surface
@@ -60,6 +78,11 @@ surf_sync:
     jz .fullscreen
 
     mov byte [surf_windowed], 1
+    mov byte [surf_minimized], 0
+    test al, WM_F_MINIMIZED
+    jz .nmin
+    mov byte [surf_minimized], 1
+.nmin:
     test al, WM_F_CLOSE
     jz .nclose
     mov byte [surf_close], 1
@@ -80,6 +103,21 @@ surf_sync:
     mov word [es:di + WM_E_KEY], 0
     mov [surf_key], ax
 .nkeys:
+    cmp byte [surf_req_pending], 0
+    je .n_size
+    test byte [es:WM_OFF_CAPS], WM_CAP_SIZE
+    jz .n_size
+    push di
+    call wm_req_entry
+    mov di, ax
+    mov ax, [surf_req_w]
+    mov [es:di + WM_REQ_W], ax
+    mov ax, [surf_req_h]
+    mov [es:di + WM_REQ_H], ax
+    pop di
+    or byte [es:di + WM_E_WANT], WM_W_SIZE
+    mov byte [surf_req_pending], 0
+.n_size:
     mov ax, [es:di + WM_E_X]
     mov [surf_ox], ax
     mov ax, [es:di + WM_E_Y]
@@ -91,6 +129,7 @@ surf_sync:
     jmp .clip
 .fullscreen:
     mov byte [surf_windowed], 0
+    mov byte [surf_minimized], 0
     cmp byte [surf_mouse_on], 0
     jne .fs_mouse
     mov byte [surf_mouse_on], 1
@@ -523,6 +562,8 @@ surf_begin_paint:
     push ax
     push bx
     push cx
+    cmp byte [surf_minimized], 0
+    jne .skip
     mov ah, 0x20
     int 0x23
     mov [surf_cursor_on], ch
@@ -530,6 +571,9 @@ surf_begin_paint:
     jz .done
     mov ah, 0x22
     int 0x23
+    jmp .done
+.skip:
+    mov byte [surf_cursor_on], 0
 .done:
     pop cx
     pop bx
@@ -678,6 +722,24 @@ surf_fill_circle:
 .d   dw 0
 
 ; ========================================================================
+; surf_draw_pcx - Draw a 16-color *.PCX image
+; IN:  SI = pointer to filename (null-terminated)
+;      CX = X coordinate (relative to surface)
+;      DX = Y coordinate (relative to surface)
+; OUT: CF = 0 on success, CF = 1 on error
+; ========================================================================
+surf_pcx:
+surf_draw_pcx:
+    push cx
+    push dx
+    add cx, [surf_ox]
+    add dx, [surf_oy]
+    call pcx_draw
+    pop dx
+    pop cx
+    ret
+
+; ========================================================================
 ; surf_print - draw a NUL-terminated string
 ; IN:  CX = x (top-left, surface-relative)
 ;      DX = y
@@ -772,6 +834,162 @@ surf_print:
 .run   dw 0
 
 ; ========================================================================
+; surf_print_scaled - draw a NUL-terminated string at scale
+; IN:  CX = x (top-left, surface-relative)
+;      DX = y
+;      SI = string pointer
+;      AL = colour (0..15)
+;      BL = scale factor (1..4; 1 = normal 8x16)
+; OUT: nothing (all registers preserved)
+; ========================================================================
+surf_print_scaled:
+    pusha
+    call surf_font_get
+    mov [.color], al
+    mov [.penx], cx
+    mov [.peny], dx
+    mov [.sptr], si
+    xor bh, bh
+    cmp bl, 1
+    jge .scale_ok
+    mov bl, 1
+.scale_ok:
+    cmp bl, 4
+    jle .scale_cap
+    mov bl, 4
+.scale_cap:
+    mov [.scale], bx
+.ch:
+    mov si, [.sptr]
+    mov al, [si]
+    test al, al
+    jz .done
+    inc si
+    mov [.sptr], si
+    cmp al, ' '
+    je .advance
+    xor ah, ah
+    shl ax, 4
+    add ax, [surf_font_off]
+    mov [.gptr], ax
+    mov word [.r], 0
+.row:
+    cmp word [.r], 16
+    jae .advance
+    push es
+    mov es, [surf_font_seg]
+    mov bx, [.gptr]
+    add bx, [.r]
+    mov al, [es:bx]
+    pop es
+    mov [.gbyte], al
+    mov word [.c], 0
+    mov word [.run], SURF_NO_RUN
+.col:
+    cmp word [.c], 8
+    jae .nextrow
+    mov cl, [.c]
+    mov ah, 0x80
+    shr ah, cl
+    test [.gbyte], ah
+    jz .gap
+    cmp word [.run], SURF_NO_RUN
+    jne .nextcol
+    mov ax, [.c]
+    mov [.run], ax
+    jmp .nextcol
+.gap:
+    call .flush
+.nextcol:
+    inc word [.c]
+    jmp .col
+.nextrow:
+    call .flush
+    inc word [.r]
+    jmp .row
+.advance:
+    mov ax, [.scale]
+    shl ax, 3
+    add [.penx], ax
+    jmp .ch
+.done:
+    popa
+    ret
+.flush:
+    cmp word [.run], SURF_NO_RUN
+    je .flush_ret
+    mov ax, [.c]
+    sub ax, [.run]
+    mul word [.scale]
+    mov si, ax
+    mov ax, [.run]
+    mul word [.scale]
+    add ax, [.penx]
+    mov cx, ax
+    mov ax, [.r]
+    mul word [.scale]
+    add ax, [.peny]
+    mov dx, ax
+    mov di, [.scale]
+    mov al, [.color]
+    call surf_fill_rect
+    mov word [.run], SURF_NO_RUN
+.flush_ret:
+    ret
+.color db 0
+.penx  dw 0
+.peny  dw 0
+.sptr  dw 0
+.gptr  dw 0
+.gbyte db 0
+.r     dw 0
+.c     dw 0
+.run   dw 0
+.scale dw 1
+
+; ========================================================================
+; surf_print_big - draw a NUL-terminated string at 2x scale
+; IN:  CX = x (top-left, surface-relative)
+;      DX = y
+;      SI = string pointer
+;      AL = colour (0..15)
+; OUT: nothing (all registers preserved)
+; ========================================================================
+surf_print_big:
+    push bx
+    mov bl, 2
+    call surf_print_scaled
+    pop bx
+    ret
+
+; ========================================================================
+; surf_text_w_scaled - pixel width of a NUL-terminated string at scale
+; IN:  SI = string pointer
+;      BL = scale factor (1..4)
+; OUT: AX = width in pixels (length * 8 * scale)
+; ========================================================================
+surf_text_w_scaled:
+    push si
+    push cx
+    push bx
+    xor cx, cx
+.l:
+    cmp byte [si], 0
+    je .d
+    inc si
+    inc cx
+    jmp .l
+.d:
+    mov ax, cx
+    shl ax, 3
+    xor bh, bh
+    mul bx
+    pop bx
+    pop cx
+    pop si
+    ret
+
+; ========================================================================
 ; surf_font_get - resolve the active 8x16 font once and cache it
 ; IN:  nothing
 ; OUT: [surf_font_seg]:[surf_font_off] -> font bitmap
@@ -817,6 +1035,8 @@ SURF_MENU_IH    equ 16
 ; ========================================================================
 surf_input:
     pusha
+    cmp byte [surf_minimized], 0
+    jne .minimized
     mov ah, 0x20
     int 0x23
     sub ax, [surf_ox]
@@ -840,6 +1060,15 @@ surf_input:
     mov al, [surf_mb]
     mov [surf_mb_prev], al
 .same:
+    popa
+    ret
+.minimized:
+    mov word [surf_mx], 0x7FFF
+    mov word [surf_my], 0x7FFF
+    mov byte [surf_mb], 0
+    mov byte [surf_mb_prev], 0
+    mov byte [surf_mpress], 0
+    mov byte [surf_mrelease], 0
     popa
     ret
 
@@ -1299,6 +1528,109 @@ surf_slider_val:
 .w   dw 0
 
 SURF_SLIDER_KW  equ 10
+SURF_BAR_BW     equ 6
+SURF_BAR_GAP    equ 2
+SURF_BAR_STEP   equ (SURF_BAR_BW + SURF_BAR_GAP)
+
+; ========================================================================
+; surf_bar - draw a segmented block progress/level bar
+; IN:  CX = x
+;      DX = y
+;      SI = width
+;      DI = height
+;      AX = current value (0..BP)
+;      BP = maximum value (100%)
+;      BL = active block colour (0..15)
+; OUT: nothing (all registers preserved)
+; ========================================================================
+surf_bar:
+    pusha
+    mov [.x], cx
+    mov [.y], dx
+    mov [.w], si
+    mov [.h], di
+    mov [.val], ax
+    mov [.max], bp
+    mov [.col], bl
+
+    mov al, 15
+    call surf_fill_rect
+    xor al, al
+    call surf_rect
+
+    mov ax, [.w]
+    sub ax, 6
+    jb .done
+    cmp ax, SURF_BAR_BW
+    jb .done
+    add ax, SURF_BAR_GAP
+    xor dx, dx
+    mov bx, SURF_BAR_STEP
+    div bx
+    test ax, ax
+    jz .done
+    mov [.total], ax
+
+    mov ax, [.h]
+    sub ax, 6
+    jle .done
+    mov [.ih], ax
+
+    mov bp, [.max]
+    mov ax, [.val]
+    test bp, bp
+    jz .zero
+    test ax, ax
+    jz .zero
+    cmp ax, bp
+    jae .full
+    mul word [.total]
+    div bp
+    test ax, ax
+    jnz .draw_blocks
+    mov ax, 1
+    jmp .draw_blocks
+.zero:
+    xor ax, ax
+    jmp .draw_blocks
+.full:
+    mov ax, [.total]
+
+.draw_blocks:
+    mov [.filled], ax
+    mov cx, [.x]
+    add cx, 3
+    mov dx, [.y]
+    add dx, 3
+    xor bx, bx
+.block:
+    cmp bx, [.total]
+    jae .done
+    mov al, [.col]
+    cmp bx, [.filled]
+    jb .paint_blk
+    mov al, 7
+.paint_blk:
+    mov si, SURF_BAR_BW
+    mov di, [.ih]
+    call surf_fill_rect
+    add cx, SURF_BAR_STEP
+    inc bx
+    jmp .block
+
+.done:
+    popa
+    ret
+.x      dw 0
+.y      dw 0
+.w      dw 0
+.h      dw 0
+.val    dw 0
+.max    dw 0
+.total  dw 0
+.filled dw 0
+.ih     dw 0
+.col    db 0
 
 ; ========================================================================
 ; surf_vbar - draw the knob of a vertical scroll bar
@@ -2440,7 +2772,9 @@ surf_pick:
 .one    times 13 db 0
 .field  times SURF_TF_SIZE db 0
 
+%ifndef surf_pick_list
 surf_pick_list times 8190 db 0
+%endif
 
 ; ========================================================================
 ; surf_path_go - enter the folders of a path from surf_pick
@@ -2505,5 +2839,136 @@ surf_path_back:
     ret
 
 %endif ; SURF_PICK
+
+; ========================================================================
+; surf_okay_dialog - show a centered message box with an OK button
+; IN:  SI = NUL-terminated message string
+; OUT: nothing (all registers preserved)
+; ========================================================================
+surf_okay_dialog:
+    pusha
+    mov [.msg], si
+    mov al, [surf_keys]
+    mov [.old_keys], al
+    mov byte [surf_keys], 1
+    mov byte [surf_mb_prev], 1
+
+    call surf_sync
+    call .draw
+.loop:
+    call surf_idle
+    call surf_sync
+    cmp byte [surf_close], 0
+    jne .done
+    cmp byte [surf_dirty], 0
+    je .check_in
+    call .draw
+.check_in:
+    call surf_input
+    mov ax, [surf_key]
+    cmp al, 13
+    je .done
+    cmp al, 27
+    je .done
+    cmp al, ' '
+    je .done
+    cmp byte [surf_mpress], 0
+    je .loop
+    mov cx, [.bx]
+    mov dx, [.by]
+    mov si, 48
+    mov di, 18
+    call surf_in_rect
+    jc .done
+    jmp .loop
+
+.done:
+    mov al, [.old_keys]
+    mov [surf_keys], al
+    popa
+    ret
+
+.draw:
+    mov si, [.msg]
+    call surf_text_w
+    mov [.tw], ax
+    add ax, 24
+    cmp ax, 120
+    jae .w_min_ok
+    mov ax, 120
+.w_min_ok:
+    mov bx, [surf_w]
+    sub bx, 8
+    cmp ax, bx
+    jle .w_max_ok
+    mov ax, bx
+.w_max_ok:
+    mov [.w], ax
+
+    mov cx, [surf_w]
+    sub cx, ax
+    sar cx, 1
+    mov [.x], cx
+
+    mov dx, [surf_h]
+    sub dx, 60
+    sar dx, 1
+    jns .y_ok
+    xor dx, dx
+.y_ok:
+    mov [.y], dx
+
+    mov ax, [.w]
+    sub ax, 48
+    shr ax, 1
+    add ax, [.x]
+    mov [.bx], ax
+    mov ax, [.y]
+    add ax, 34
+    mov [.by], ax
+
+    call surf_begin_paint
+    mov cx, [.x]
+    mov dx, [.y]
+    mov si, [.w]
+    mov di, 60
+    mov al, 15
+    call surf_fill_rect
+    xor al, al
+    call surf_rect
+
+    mov ax, [.w]
+    sub ax, [.tw]
+    jns .tx_ok
+    mov ax, 8
+.tx_ok:
+    shr ax, 1
+    add ax, [.x]
+    mov cx, ax
+    mov dx, [.y]
+    add dx, 10
+    mov si, [.msg]
+    xor al, al
+    call surf_print
+
+    mov cx, [.bx]
+    mov dx, [.by]
+    mov si, 48
+    mov di, 18
+    mov bx, .ok_lbl
+    xor al, al
+    call surf_button
+    call surf_end_paint
+    ret
+
+.msg      dw 0
+.tw       dw 0
+.x        dw 0
+.y        dw 0
+.w        dw 0
+.bx       dw 0
+.by       dw 0
+.old_keys db 0
+.ok_lbl   db 'OK', 0
 
 %endif ; SURF_INC

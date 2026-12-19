@@ -7,7 +7,7 @@ DOSMEM_TOP       equ 0xA000
 DOSMEM_ENV_SEG   equ DOSMEM_BASE + 1
 DOSMEM_ENV_PARAS equ 0x0040
 
-DOSMEM_SLOTS     equ 24
+DOSMEM_SLOTS     equ 48
 DOSMEM_ENT       equ 7
 DM_START         equ 0
 DM_PARAS         equ 2
@@ -267,6 +267,103 @@ dosmem_alloc:
     mov byte [di + DM_USED], 0
     mov word [di + DM_OWNER], 0
     mov [si + DM_PARAS], bx
+
+.take_whole:
+    mov byte [si + DM_USED], 1
+    mov ax, [cs:dos_current_psp]
+    mov [si + DM_OWNER], ax
+    call dosmem_sync_mcbs
+    mov ax, [si + DM_START]
+    pop ds
+    pop di
+    pop si
+    pop dx
+    pop cx
+    clc
+    ret
+
+.zero_req:
+    xor bx, bx
+.fail:
+    xor ax, ax
+    pop ds
+    pop di
+    pop si
+    pop dx
+    pop cx
+    stc
+    ret
+
+; ==================================================================
+; dosmem_alloc_top - allocate from the high end of the highest
+;                    fitting free block (keeps space above PSP free).
+; IN : BX = paragraphs wanted
+; OUT: CF = 0, AX = segment
+;      CF = 1, BX = largest free block available
+; ==================================================================
+dosmem_alloc_top:
+    push cx
+    push dx
+    push si
+    push di
+    push ds
+
+    mov ax, KERNEL_DATA_SEG
+    mov ds, ax
+
+    test bx, bx
+    jz .zero_req
+
+    xor dx, dx
+    xor di, di
+    mov si, dosmem_table
+    mov cx, DOSMEM_SLOTS
+.scan:
+    cmp byte [si + DM_USED], 0
+    jne .next
+    mov ax, [si + DM_PARAS]
+    test ax, ax
+    jz .next
+    cmp ax, dx
+    jbe .no_bigger
+    mov dx, ax
+.no_bigger:
+    cmp ax, bx
+    jb .next
+    test di, di
+    jz .pick
+    mov ax, [si + DM_START]
+    cmp ax, [di + DM_START]
+    jbe .next
+.pick:
+    mov di, si
+.next:
+    add si, DOSMEM_ENT
+    loop .scan
+
+    test di, di
+    jnz .found
+    mov bx, dx
+    jmp .fail
+
+.found:
+    mov si, di
+    mov ax, [si + DM_PARAS]
+    sub ax, bx
+    cmp ax, 2
+    jb .take_whole
+
+    call dosmem_empty_slot
+    jc .take_whole
+
+    push ax
+    dec ax
+    mov [si + DM_PARAS], ax
+    pop ax
+    add ax, [si + DM_START]
+    mov [di + DM_START], ax
+    mov [di + DM_PARAS], bx
+    mov si, di
 
 .take_whole:
     mov byte [si + DM_USED], 1

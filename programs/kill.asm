@@ -12,6 +12,8 @@
 
 section .text
 
+TASK_SLOT_COUNT equ 8
+
 start:
     mov [param_list], si
 
@@ -34,7 +36,7 @@ start:
     jnz .bad_id
 
     sub al, '0'
-    cmp al, 4
+    cmp al, TASK_SLOT_COUNT
     jae .bad_id
     cmp al, 0
     je .bad_id
